@@ -1,0 +1,104 @@
+<resources>
+    <string name="app_name">ScanShop</string>
+    <string name="app_tagline">Radar de preços em tempo real</string>
+
+    <!-- Navigation -->
+    <string name="nav_search">Busca</string>
+    <string name="nav_promos">Promoções</string>
+    <string name="nav_favorites">Favoritos</string>
+    <string name="cd_about_button">Sobre o ScanShop</string>
+
+    <!-- Search Screen -->
+    <string name="search_placeholder">Buscar produto, marca ou modelo…</string>
+    <string name="cd_voice_search">Pesquisa por voz em português</string>
+    <string name="cd_clear_search">Limpar busca</string>
+    <string name="cd_search_submit">Buscar agora</string>
+    <string name="voice_prompt">Diga o nome do produto que deseja comparar</string>
+    <string name="voice_permission_denied">Permissão de microfone necessária para pesquisa por voz.</string>
+    <string name="voice_unavailable">Reconhecimento de voz indisponível neste dispositivo.</string>
+    <string name="quick_suggestions_title">Buscas rápidas populares</string>
+    <string name="search_hero_title">Compare preços ao vivo nas 3 maiores lojas</string>
+    <string name="search_hero_subtitle">Nosso filtro inteligente reconhece marca, modelo e categoria para separar o produto principal de capas, películas e peças avulsas.</string>
+    <string name="intent_detected_prefix">Intenção detectada:</string>
+    <string name="smart_filter_active">Filtro anti-acessórios ativo</string>
+    <string name="smart_filter_off">Mostrar acessórios</string>
+
+    <!-- Sort & Price Range -->
+    <string name="sort_relevance">Relevância</string>
+    <string name="sort_best_sellers">Mais vendidos</string>
+    <string name="sort_price_asc">Menor preço</string>
+    <string name="sort_price_desc">Maior preço</string>
+    <string name="filter_price_range">Faixa de preço</string>
+    <string name="price_min_label">Mínimo (R$)</string>
+    <string name="price_max_label">Máximo (R$)</string>
+    <string name="apply_filter">Aplicar</string>
+    <string name="clear_filter">Limpar</string>
+
+    <!-- Store Carousels -->
+    <string name="store_mercado_livre">Mercado Livre</string>
+    <string name="store_shopee">Shopee</string>
+    <string name="store_aliexpress">AliExpress</string>
+    <string name="store_loading">Buscando ofertas ao vivo…</string>
+    <string name="store_retry">Tentar novamente</string>
+    <string name="store_empty_results">Nenhuma oferta compatível encontrada nesta loja.</string>
+    <string name="store_missing_credentials_title">Credenciais da API pendentes</string>
+    <string name="store_missing_credentials_body">Configure as chaves desta loja no painel Secrets do AI Studio para ativar resultados ao vivo.</string>
+    <string name="store_error_generic">Não foi possível consultar esta loja agora.</string>
+    <string name="store_results_count">%1$d ofertas</string>
+    <string name="loading_more">Carregando mais…</string>
+
+    <!-- Product Cards -->
+    <string name="match_exact">Alta compatibilidade</string>
+    <string name="match_good">Boa compatibilidade</string>
+    <string name="match_possible">Compatível</string>
+    <string name="free_shipping">Frete grátis</string>
+    <string name="cd_favorite_add">Salvar nos favoritos</string>
+    <string name="cd_favorite_remove">Remover dos favoritos</string>
+    <string name="cd_share_offer">Compartilhar oferta</string>
+    <string name="share_chooser_title">Compartilhar oferta via</string>
+    <string name="open_store_error">Não foi possível abrir o link da oferta.</string>
+
+    <!-- Promos Screen -->
+    <string name="promos_title">Promoções da Semana</string>
+    <string name="promos_subtitle">Ofertas ao vivo em eletrônicos, casa, informática, áudio, ferramentas e esportes</string>
+    <string name="cd_refresh_promos">Atualizar promoções</string>
+    <string name="promos_category_all">Todas</string>
+
+    <!-- Favorites Screen -->
+    <string name="favorites_title">Meus Favoritos</string>
+    <string name="favorites_empty_title">Nenhum favorito salvo ainda</string>
+    <string name="favorites_empty_subtitle">Toque no coração de qualquer oferta na Busca ou nas Promoções para monitorar o preço-alvo e receber alertas automáticos de queda.</string>
+    <string name="favorites_refresh_prices">Atualizar preços</string>
+    <string name="favorites_clear_all">Limpar tudo</string>
+    <string name="favorites_clear_confirm_title">Limpar todos os favoritos?</string>
+    <string name="favorites_clear_confirm_body">Todos os produtos salvos e seus alertas de preço-alvo serão removidos do aparelho.</string>
+    <string name="cancel">Cancelar</string>
+    <string name="confirm">Confirmar</string>
+    <string name="target_price_label">Preço-alvo</string>
+    <string name="target_price_set">Definir alerta (R$)</string>
+    <string name="target_price_dialog_title">Definir preço-alvo</string>
+    <string name="target_price_dialog_hint">Ex.: 1499,90</string>
+    <string name="target_price_reached_badge">Meta atingida!</string>
+    <string name="target_price_save">Salvar alerta</string>
+    <string name="target_price_remove">Remover alerta</string>
+    <string name="last_checked_prefix">Verificado:</string>
+    <string name="price_check_done">Preços atualizados com sucesso.</string>
+    <string name="price_check_drops_found">%1$d oferta(s) atingiram seu preço-alvo!</string>
+    <string name="notification_channel_name">Alertas de Queda de Preço</string>
+    <string name="notification_channel_desc">Notificações quando um produto favorito atinge ou fica abaixo do preço-alvo configurado.</string>
+    <string name="notification_title_drop">Preço-alvo atingido no %1$s!</string>
+    <string name="notification_enable_banner">Ative as notificações para receber alertas quando um favorito baixar de preço.</string>
+    <string name="notification_enable_action">Ativar</string>
+
+    <!-- About Screen -->
+    <string name="about_title">Sobre o ScanShop</string>
+    <string name="about_version_label">Versão</string>
+    <string name="about_developer_label">Titularidade e Desenvolvimento</string>
+    <string name="about_developer_name">ScanShop Brasil • Equipe Independente</string>
+    <string name="about_how_it_works_title">Como funciona</string>
+    <string name="about_how_it_works_body">O ScanShop consulta em tempo real as APIs oficiais do Mercado Livre, Shopee e AliExpress, aplicando inteligência de filtro de intenção para destacar o produto principal e separar acessórios indesejados. Seus favoritos e alertas de preço ficam armazenados localmente no seu aparelho.</string>
+    <string name="about_transparency_title">Transparência e Links de Afiliado</string>
+    <string name="about_transparency_body">Para manter o aplicativo gratuito e sem assinaturas, os links externos abertos para as lojas parceiras utilizam códigos oficiais de afiliado do ScanShop. Isso não gera nenhum custo adicional no valor final da sua compra e garante redirecionamento direto ao anúncio oficial na loja.</string>
+    <string name="about_stores_title">Lojas integradas ao vivo</string>
+    <string name="cd_back">Voltar</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "ScanShop",
+  "description": "Busca e comparação de preços em tempo real entre Mercado Livre, Shopee e AliExpress com alertas de queda de preço.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
