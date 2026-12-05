@@ -38,13 +38,11 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +66,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
@@ -75,7 +74,12 @@ import com.example.domain.logic.AffiliateLinkBuilder
 import com.example.domain.logic.CurrencyFormatter
 import com.example.domain.model.ProductOffer
 import com.example.domain.model.SortOption
+import com.example.domain.model.StoreType
+import com.example.ui.components.AutocompleteSuggestionsCard
+import com.example.ui.components.BestDealHighlightCard
 import com.example.ui.components.PriceFilterSheet
+import com.example.ui.components.RecentSearchesSection
+import com.example.ui.components.SearchQuickFilterRow
 import com.example.ui.components.StoreCarouselSection
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -87,17 +91,58 @@ fun SearchScreen(
     onSubmitSearch: (String) -> Unit,
     onClearSearch: () -> Unit,
     onSortChanged: (SortOption) -> Unit,
-    onPriceRangeChanged: (com.example.domain.model.PriceRangeFilter) -> Unit,
+    onApplyFilters: (SortOption, com.example.domain.model.PriceRangeFilter) -> Unit,
     onToggleSmartFilter: () -> Unit,
-    onRetryStore: (com.example.domain.model.StoreType) -> Unit,
-    onLoadMoreStore: (com.example.domain.model.StoreType) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit,
+    onClearRecentSearches: () -> Unit,
+    onToggleStoreFilter: (StoreType) -> Unit,
+    onToggleFreeShippingOnly: () -> Unit,
+    onRetryStore: (StoreType) -> Unit,
+    onLoadMoreStore: (StoreType) -> Unit,
     onToggleFavorite: (ProductOffer) -> Unit,
-    onConnectMercadoLivre: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var showFilterSheet by remember { mutableStateOf(false) }
+
+    val orderedStores = remember(
+        uiState.storeFeeds,
+        uiState.enabledStores,
+        uiState.freeShippingOnly,
+    ) {
+        uiState.orderedStores
+    }
+    val bestDeal = remember(orderedStores, uiState.hasSearched) {
+        uiState.computeBestDeal(orderedStores)
+    }
+    val handleOfferClick = remember(context) {
+        { offer: ProductOffer ->
+            val opened = AffiliateLinkBuilder.openInStore(
+                context = context,
+                store = offer.store,
+                affiliateUrl = offer.affiliateUrl,
+            )
+            if (!opened) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.open_store_error),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    val handleShareOffer = remember(context) {
+        { offer: ProductOffer ->
+            AffiliateLinkBuilder.shareOffer(
+                context = context,
+                title = offer.title,
+                priceBrl = offer.priceBrl,
+                store = offer.store,
+                affiliateUrl = offer.affiliateUrl,
+            )
+        }
+    }
 
     val voicePromptText = stringResource(R.string.voice_prompt)
     val voiceUnavailableText = stringResource(R.string.voice_unavailable)
@@ -156,16 +201,16 @@ fun SearchScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Search Bar Header
         item(key = "search_bar") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 OutlinedTextField(
                     value = uiState.queryInput,
@@ -236,72 +281,62 @@ fun SearchScreen(
                         .testTag("search_input_field"),
                 )
 
-                // Intent & Smart Filter Summary + Sort/Price Controls (shown once searched)
+                // Instant local autocomplete suggestions while typing
+                AnimatedVisibility(
+                    visible = uiState.showAutocomplete && uiState.autocompleteSuggestions.isNotEmpty(),
+                ) {
+                    AutocompleteSuggestionsCard(
+                        suggestions = uiState.autocompleteSuggestions,
+                        onSelectSuggestion = { suggested ->
+                            keyboardController?.hide()
+                            onQueryChanged(suggested)
+                            onSubmitSearch(suggested)
+                        },
+                        onFillSuggestion = { suggested ->
+                            onQueryChanged(suggested)
+                        },
+                    )
+                }
+
+                // Compact Intent Summary + Sort/Price + Quick Filter Controls (shown once searched)
                 AnimatedVisibility(visible = uiState.hasSearched) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         uiState.activeIntent?.let { intent ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                                 border = BorderStroke(
                                     1.dp,
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                                 ),
                             ) {
-                                Column(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        val summaryParts = buildList {
-                                            intent.detectedBrand?.let { add("Marca: $it") }
-                                            intent.detectedCategory?.let { add("Categoria: $it") }
-                                            if (isEmpty()) add("\"${intent.rawQuery}\"")
-                                        }.joinToString(" • ")
-                                        Text(
-                                            text = "${stringResource(R.string.intent_detected_prefix)} $summaryParts",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        )
-                                    }
-
-                                    FilterChip(
-                                        selected = uiState.smartFilterEnabled,
-                                        onClick = onToggleSmartFilter,
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Shield,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = if (uiState.smartFilterEnabled) {
-                                                    stringResource(R.string.smart_filter_active)
-                                                } else {
-                                                    stringResource(R.string.smart_filter_off)
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                            )
-                                        },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        ),
-                                        modifier = Modifier.testTag("smart_filter_toggle_chip"),
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    val summaryParts = buildList {
+                                        if (!intent.searchQuery.equals(intent.rawQuery, ignoreCase = true)) {
+                                            add("\"${intent.searchQuery}\"")
+                                        }
+                                        intent.detectedBrand?.let { add(it) }
+                                        intent.detectedCategory?.let { add(it) }
+                                        if (isEmpty()) add("\"${intent.rawQuery}\"")
+                                    }.joinToString(" • ")
+                                    Text(
+                                        text = "${stringResource(R.string.intent_detected_prefix)} $summaryParts",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -312,7 +347,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             FilterChip(
@@ -322,7 +357,7 @@ fun SearchScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Tune,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(15.dp),
                                     )
                                 },
                                 label = {
@@ -333,7 +368,7 @@ fun SearchScreen(
                                     } else {
                                         stringResource(R.string.filter_price_range)
                                     }
-                                    Text(rangeLabel)
+                                    Text(rangeLabel, style = MaterialTheme.typography.labelSmall)
                                 },
                                 modifier = Modifier.testTag("open_price_filter_button"),
                             )
@@ -342,74 +377,103 @@ fun SearchScreen(
                                 FilterChip(
                                     selected = uiState.sortOption == option,
                                     onClick = { onSortChanged(option) },
-                                    label = { Text(option.label) },
+                                    label = { Text(option.label, style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier.testTag("sort_chip_${option.name.lowercase()}"),
                                 )
                             }
                         }
+
+                        // Instant Smart Filter + Free Shipping + Store quick filters
+                        SearchQuickFilterRow(
+                            smartFilterEnabled = uiState.smartFilterEnabled,
+                            enabledStores = uiState.enabledStores,
+                            freeShippingOnly = uiState.freeShippingOnly,
+                            onToggleSmartFilter = onToggleSmartFilter,
+                            onToggleStoreFilter = onToggleStoreFilter,
+                            onToggleFreeShippingOnly = onToggleFreeShippingOnly,
+                        )
                     }
                 }
             }
         }
 
         if (!uiState.hasSearched) {
-            // Initial Hero & Quick Suggestions
+            // Compact Horizontal Hero + Recent Searches + Quick Suggestions
             item(key = "hero_empty_state") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Column(
                         modifier = Modifier.widthIn(max = 600.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.img_empty_search_1796402476089),
                                     contentDescription = stringResource(R.string.search_hero_title),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(175.dp)
-                                        .clip(RoundedCornerShape(16.dp)),
+                                        .size(94.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
                                     contentScale = ContentScale.Crop,
                                 )
-                                Text(
-                                    text = stringResource(R.string.search_hero_title),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = stringResource(R.string.search_hero_subtitle),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.search_hero_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.search_hero_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
 
+                        RecentSearchesSection(
+                            recentSearches = uiState.recentSearches,
+                            onSelectQuery = { query ->
+                                keyboardController?.hide()
+                                onQueryChanged(query)
+                                onSubmitSearch(query)
+                            },
+                            onRemoveQuery = onRemoveRecentSearch,
+                            onClearAll = onClearRecentSearches,
+                        )
+
                         if (uiState.quickSuggestions.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.FilterAlt,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                     )
                                     Text(
                                         text = stringResource(R.string.quick_suggestions_title),
@@ -418,8 +482,8 @@ fun SearchScreen(
                                 }
 
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     uiState.quickSuggestions.forEachIndexed { idx, suggestion ->
                                         AssistChip(
@@ -428,7 +492,7 @@ fun SearchScreen(
                                                 onQueryChanged(suggestion)
                                                 onSubmitSearch(suggestion)
                                             },
-                                            label = { Text(suggestion) },
+                                            label = { Text(suggestion, style = MaterialTheme.typography.labelMedium) },
                                             modifier = Modifier.testTag("quick_suggestion_$idx"),
                                         )
                                     }
@@ -439,42 +503,33 @@ fun SearchScreen(
                 }
             }
         } else {
+            if (bestDeal != null) {
+                item(key = "best_deal_highlight", contentType = "best_deal") {
+                    BestDealHighlightCard(
+                        summary = bestDeal,
+                        isFavorite = bestDeal.bestOffer.id in favoriteIds,
+                        onOpenOffer = { handleOfferClick(bestDeal.bestOffer) },
+                        onToggleFavorite = { onToggleFavorite(bestDeal.bestOffer) },
+                        onShareOffer = { handleShareOffer(bestDeal.bestOffer) },
+                    )
+                }
+            }
+
             // Progressive 3-store carousels
             items(
-                items = uiState.orderedStores,
+                items = orderedStores,
                 key = { it.store.id },
+                contentType = { "store_carousel" },
             ) { feedState ->
                 StoreCarouselSection(
                     feedState = feedState,
                     favoriteIds = favoriteIds,
                     showMatchBadge = true,
-                    onOfferClick = { offer ->
-                        val opened = AffiliateLinkBuilder.openInStore(
-                            context = context,
-                            store = offer.store,
-                            affiliateUrl = offer.affiliateUrl,
-                        )
-                        if (!opened) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.open_store_error),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    },
+                    onOfferClick = handleOfferClick,
                     onToggleFavorite = onToggleFavorite,
-                    onShareOffer = { offer ->
-                        AffiliateLinkBuilder.shareOffer(
-                            context = context,
-                            title = offer.title,
-                            priceBrl = offer.priceBrl,
-                            store = offer.store,
-                            affiliateUrl = offer.affiliateUrl,
-                        )
-                    },
+                    onShareOffer = handleShareOffer,
                     onRetry = { onRetryStore(feedState.store) },
                     onLoadMore = { onLoadMoreStore(feedState.store) },
-                    onConnectMercadoLivre = onConnectMercadoLivre,
                 )
             }
         }
@@ -486,8 +541,7 @@ fun SearchScreen(
             currentRange = uiState.priceRange,
             onDismiss = { showFilterSheet = false },
             onApply = { newSort, newRange ->
-                onSortChanged(newSort)
-                onPriceRangeChanged(newRange)
+                onApplyFilters(newSort, newRange)
             },
         )
     }

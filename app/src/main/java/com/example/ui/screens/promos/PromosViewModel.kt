@@ -35,18 +35,23 @@ class PromosViewModel(
     val uiState: StateFlow<PromosUiState> = _uiState.asStateFlow()
 
     private val activeJobs = mutableMapOf<StoreType, Job>()
+    private var hasLoadedOnce = false
 
-    init {
-        refreshAll()
+    fun ensureLoaded() {
+        if (!hasLoadedOnce) {
+            hasLoadedOnce = true
+            refreshAll(forceRefresh = false)
+        }
     }
 
     fun selectCategory(category: PromoCategory) {
+        hasLoadedOnce = true
         if (_uiState.value.selectedCategory == category) return
         _uiState.update { it.copy(selectedCategory = category) }
-        refreshAll()
+        refreshAll(forceRefresh = false)
     }
 
-    fun refreshAll() {
+    fun refreshAll(forceRefresh: Boolean = true) {
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
 
@@ -65,7 +70,7 @@ class PromosViewModel(
         }
 
         StoreType.entries.forEach { store ->
-            fetchStorePage(store = store, page = 1, isReset = true)
+            fetchStorePage(store = store, page = 1, isReset = true, forceRefresh = forceRefresh)
         }
     }
 
@@ -80,7 +85,7 @@ class PromosViewModel(
             )
             state.copy(storeFeeds = updated)
         }
-        fetchStorePage(store = store, page = 1, isReset = true)
+        fetchStorePage(store = store, page = 1, isReset = true, forceRefresh = true)
     }
 
     fun loadMore(store: StoreType) {
@@ -93,16 +98,22 @@ class PromosViewModel(
             updated[store] = current.copy(isLoadingMore = true)
             state.copy(storeFeeds = updated)
         }
-        fetchStorePage(store = store, page = nextPage, isReset = false)
+        fetchStorePage(store = store, page = nextPage, isReset = false, forceRefresh = false)
     }
 
-    private fun fetchStorePage(store: StoreType, page: Int, isReset: Boolean) {
+    private fun fetchStorePage(
+        store: StoreType,
+        page: Int,
+        isReset: Boolean,
+        forceRefresh: Boolean,
+    ) {
         val category = _uiState.value.selectedCategory
         activeJobs[store] = viewModelScope.launch {
             val result = storeRepository.fetchWeeklyPromotions(
                 store = store,
                 category = category,
                 page = page,
+                forceRefresh = forceRefresh,
             )
             val now = System.currentTimeMillis()
             _uiState.update { state ->

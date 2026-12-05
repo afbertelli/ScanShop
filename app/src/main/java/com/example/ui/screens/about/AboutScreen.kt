@@ -17,12 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Handshake
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Pending
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +39,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -45,7 +48,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
-import com.example.data.config.ApiCredentials
 import com.example.domain.model.StoreType
 import com.example.ui.theme.LocalStoreColors
 
@@ -53,8 +55,6 @@ import com.example.ui.theme.LocalStoreColors
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
-    mlOAuthConnected: Boolean = false,
-    onConnectMercadoLivre: (() -> Unit)? = null,
 ) {
     val storeColors = LocalStoreColors.current
 
@@ -81,17 +81,17 @@ fun AboutScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
                 modifier = Modifier.widthIn(max = 620.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // Brand Identity Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                     ),
@@ -100,39 +100,44 @@ fun AboutScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
+                            .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_scanshop_emblem),
                             contentDescription = stringResource(R.string.app_name),
                             modifier = Modifier
-                                .size(64.dp)
-                                .clip(RoundedCornerShape(16.dp)),
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(14.dp)),
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = stringResource(R.string.app_tagline),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primary,
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = "${stringResource(R.string.about_version_label)} ${BuildConfig.VERSION_NAME}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                ) {
+                                    Text(
+                                        text = "${stringResource(R.string.about_version_label)} ${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
+                            Text(
+                                text = stringResource(R.string.app_tagline),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -144,23 +149,18 @@ fun AboutScreen(
                     body = stringResource(R.string.about_developer_name),
                 )
 
-                // How it works
+                // How it works (user-focused, no API/affiliate details)
                 InfoSectionCard(
                     icon = Icons.Outlined.Radar,
                     title = stringResource(R.string.about_how_it_works_title),
                     body = stringResource(R.string.about_how_it_works_body),
                 )
 
-                // Affiliate Transparency
-                InfoSectionCard(
-                    icon = Icons.Outlined.Handshake,
-                    title = stringResource(R.string.about_transparency_title),
-                    body = stringResource(R.string.about_transparency_body),
-                )
-
-                // Integrated Stores Status
+                // Store Highlights Card
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("about_stores_guide_card"),
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -168,80 +168,102 @@ fun AboutScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Info,
+                                imageVector = Icons.Outlined.Storefront,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
                             )
                             Text(
-                                text = stringResource(R.string.about_stores_title),
-                                style = MaterialTheme.typography.titleMedium,
+                                text = stringResource(R.string.about_stores_guide_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
 
-                        StoreApiStatusRow(
+                        StoreHighlightItem(
                             store = StoreType.MERCADO_LIVRE,
-                            isConfigured = mlOAuthConnected || ApiCredentials.hasMercadoLivreCredentials,
-                            statusText = when {
-                                mlOAuthConnected -> "Conta conectada (OAuth 2.0 oficial ativo)"
-                                ApiCredentials.hasMercadoLivreCredentials -> "App configurado — conecte sua conta ML para liberar preços"
-                                else -> "Configure ML_APP_ID e ML_CLIENT_SECRET nos Secrets"
-                            },
+                            description = stringResource(R.string.about_store_ml_desc),
                             badgeBg = storeColors.badgeContainer(StoreType.MERCADO_LIVRE),
                             badgeFg = storeColors.badgeContent(StoreType.MERCADO_LIVRE),
                         )
-                        if (onConnectMercadoLivre != null && ApiCredentials.hasMercadoLivreCredentials) {
-                            androidx.compose.material3.FilledTonalButton(
-                                onClick = onConnectMercadoLivre,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("about_connect_ml_button"),
-                            ) {
-                                Text(
-                                    text = if (mlOAuthConnected) {
-                                        "Gerenciar conexão Mercado Livre"
-                                    } else {
-                                        "Conectar conta Mercado Livre (OAuth 2.0)"
-                                    },
-                                )
-                            }
-                        }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        StoreApiStatusRow(
+                        StoreHighlightItem(
                             store = StoreType.SHOPEE,
-                            isConfigured = ApiCredentials.hasShopeeCredentials,
-                            statusText = if (ApiCredentials.hasShopeeCredentials) {
-                                "Affiliate Open API conectada"
-                            } else {
-                                "Configure SHOPEE_APP_ID e SHOPEE_APP_SECRET nos Secrets"
-                            },
+                            description = stringResource(R.string.about_store_shopee_desc),
                             badgeBg = storeColors.badgeContainer(StoreType.SHOPEE),
                             badgeFg = storeColors.badgeContent(StoreType.SHOPEE),
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        StoreApiStatusRow(
+                        StoreHighlightItem(
                             store = StoreType.ALIEXPRESS,
-                            isConfigured = ApiCredentials.hasAliExpressCredentials,
-                            statusText = if (ApiCredentials.hasAliExpressCredentials) {
-                                "Portals API conectada (TrackID: ${ApiCredentials.aliExpressTrackingId})"
-                            } else {
-                                "Configure ALIEXPRESS_APP_KEY e SECRET nos Secrets"
-                            },
+                            description = stringResource(R.string.about_store_ali_desc),
                             badgeBg = storeColors.badgeContainer(StoreType.ALIEXPRESS),
                             badgeFg = storeColors.badgeContent(StoreType.ALIEXPRESS),
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                // Search Tips Card
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("about_search_tips_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.about_search_tips_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+
+                        SearchTipRow(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = stringResource(R.string.about_search_tip_smart_title),
+                            body = stringResource(R.string.about_search_tip_smart_body),
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SearchTipRow(
+                            icon = Icons.Outlined.FilterAlt,
+                            title = stringResource(R.string.about_search_tip_filter_title),
+                            body = stringResource(R.string.about_search_tip_filter_body),
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SearchTipRow(
+                            icon = Icons.Outlined.Tune,
+                            title = stringResource(R.string.about_search_tip_sort_title),
+                            body = stringResource(R.string.about_search_tip_sort_body),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
@@ -249,39 +271,41 @@ fun AboutScreen(
 
 @Composable
 private fun InfoSectionCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     body: String,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp),
                 )
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                 )
             }
             Text(
                 text = body,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -289,41 +313,74 @@ private fun InfoSectionCard(
 }
 
 @Composable
-private fun StoreApiStatusRow(
+private fun StoreHighlightItem(
     store: StoreType,
-    isConfigured: Boolean,
-    statusText: String,
-    badgeBg: androidx.compose.ui.graphics.Color,
-    badgeFg: androidx.compose.ui.graphics.Color,
+    description: String,
+    badgeBg: Color,
+    badgeFg: Color,
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(7.dp),
             color = badgeBg,
         ) {
             Text(
                 text = store.displayName,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = badgeFg,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
         Text(
-            text = statusText,
+            text = description,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SearchTipRow(
+    icon: ImageVector,
+    title: String,
+    body: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(8.dp)
+                    .size(18.dp),
+            )
+        }
+        Column(
             modifier = Modifier.weight(1f),
-        )
-        Icon(
-            imageVector = if (isConfigured) Icons.Outlined.CheckCircle else Icons.Outlined.Pending,
-            contentDescription = null,
-            tint = if (isConfigured) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

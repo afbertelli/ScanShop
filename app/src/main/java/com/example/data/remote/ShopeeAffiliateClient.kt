@@ -14,12 +14,16 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.text.Normalizer
+import java.util.Locale
 
 @JsonClass(generateAdapter = true)
 data class ShopeeGraphQlRequest(
@@ -35,6 +39,13 @@ data class ShopeeGraphQlResponse(
 
 @JsonClass(generateAdapter = true)
 data class ShopeeGraphQlError(
+    @Json(name = "message") val message: String? = null,
+    @Json(name = "extensions") val extensions: ShopeeGraphQlErrorExtensions? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class ShopeeGraphQlErrorExtensions(
+    @Json(name = "code") val code: Int? = null,
     @Json(name = "message") val message: String? = null,
 )
 
@@ -71,6 +82,17 @@ data class ShopeeProductNode(
     @Json(name = "shopName") val shopName: String? = null,
 )
 
+private data class ShopeeCallOutcome(
+    val pageResult: StorePageResult,
+    val isTransientError: Boolean,
+)
+
+private data class CachedShopeePage(
+    val offers: List<ProductOffer>,
+    val hasNextPage: Boolean,
+    val cachedAtMs: Long,
+)
+
 class ShopeeAffiliateClient(
     private val httpClient: OkHttpClient,
     private val moshi: Moshi,
@@ -79,6 +101,93 @@ class ShopeeAffiliateClient(
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val requestAdapter = moshi.adapter(ShopeeGraphQlRequest::class.java)
     private val responseAdapter = moshi.adapter(ShopeeGraphQlResponse::class.java)
+
+    // Serialize & pace requests so rapid bursts (Search + Promos + Recovery + Page 2) never trigger [10000]
+    private val requestMutex = Mutex()
+    private var lastRequestAtMs = 0L
+
+    // Short-TTL in-memory cache to avoid hitting Shopee repeatedly for the same query within 90 seconds
+    private val cacheLock = Any()
+    private val responseCache = object : LinkedHashMap<String, CachedShopeePage>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedShopeePage>?): Boolean {
+            return size > 48
+        }
+    }
+
+    private val searchGqlQuery = """
+        query ProductSearch(${'$'}keyword: String, ${'$'}sortType: Int, ${'$'}page: Int, ${'$'}limit: Int) {
+          productOfferV2(keyword: ${'$'}keyword, sortType: ${'$'}sortType, page: ${'$'}page, limit: ${'$'}limit) {
+            nodes {
+              itemId
+              productName
+              priceMin
+              priceMax
+              priceDiscountRate
+              sales
+              ratingStar
+              imageUrl
+              productLink
+              offerLink
+              shopName
+            }
+            pageInfo {
+              page
+              limit
+              hasNextPage
+            }
+          }
+        }
+    """.trimIndent()
+
+    private val promoWithListTypeQuery = """
+        query WeeklyPromos(${'$'}listType: Int, ${'$'}sortType: Int, ${'$'}page: Int, ${'$'}limit: Int) {
+          productOfferV2(listType: ${'$'}listType, sortType: ${'$'}sortType, page: ${'$'}page, limit: ${'$'}limit) {
+            nodes {
+              itemId
+              productName
+              priceMin
+              priceMax
+              priceDiscountRate
+              sales
+              ratingStar
+              imageUrl
+              productLink
+              offerLink
+              shopName
+            }
+            pageInfo {
+              page
+              limit
+              hasNextPage
+            }
+          }
+        }
+    """.trimIndent()
+
+    private val promoNoListTypeQuery = """
+        query WeeklyPromosSimple(${'$'}sortType: Int, ${'$'}page: Int, ${'$'}limit: Int) {
+          productOfferV2(sortType: ${'$'}sortType, page: ${'$'}page, limit: ${'$'}limit) {
+            nodes {
+              itemId
+              productName
+              priceMin
+              priceMax
+              priceDiscountRate
+              sales
+              ratingStar
+              imageUrl
+              productLink
+              offerLink
+              shopName
+            }
+            pageInfo {
+              page
+              limit
+              hasNextPage
+            }
+          }
+        }
+    """.trimIndent()
 
     suspend fun search(
         query: String,
@@ -97,8 +206,19 @@ class ShopeeAffiliateClient(
             )
         }
 
+        val cleanQuery = sanitizeKeyword(query)
+        if (cleanQuery.isBlank()) {
+            return@withContext StorePageResult(
+                store = StoreType.SHOPEE,
+                items = emptyList(),
+                page = page,
+                hasNextPage = false,
+                error = StoreError.Empty,
+            )
+        }
+
         val safeLimit = pageSize.coerceIn(10, 20)
-        // In Shopee productOfferV2, passing listType together with keyword or limit > 20 frequently triggers [10000] System Error.
+        // Shopee productOfferV2 sortTypes: 1=Relevance, 2=Sales(most stable), 3=PriceDesc, 4=PriceAsc, 5=CommissionDesc
         val primarySortType = when (sort) {
             SortOption.RELEVANCE -> 1
             SortOption.BEST_SELLERS -> 2
@@ -106,127 +226,92 @@ class ShopeeAffiliateClient(
             SortOption.PRICE_ASC -> 4
         }
 
-        val gqlQuery = """
-            query ProductSearch(${'$'}keyword: String, ${'$'}sortType: Int, ${'$'}page: Int, ${'$'}limit: Int) {
-              productOfferV2(keyword: ${'$'}keyword, sortType: ${'$'}sortType, page: ${'$'}page, limit: ${'$'}limit) {
-                nodes {
-                  itemId
-                  productName
-                  priceMin
-                  priceMax
-                  priceDiscountRate
-                  sales
-                  ratingStar
-                  imageUrl
-                  productLink
-                  offerLink
-                  shopName
-                }
-                pageInfo {
-                  page
-                  limit
-                  hasNextPage
-                }
-              }
-            }
-        """.trimIndent()
+        // Build progressive fallback plans to survive Shopee's intermittent [10000]: System Error
+        val tokens = cleanQuery.split(" ").filter { it.length >= 2 }
+        val twoWordQuery = if (tokens.size >= 3) tokens.take(2).joinToString(" ") else null
+        val singleWordQuery = if (tokens.size >= 2) {
+            tokens.firstOrNull { it != "smart" && it.length >= 3 } ?: tokens.last()
+        } else {
+            null
+        }
 
-        val firstAttempt = executeOfferQuery(
-            gqlQuery = gqlQuery,
-            variables = mapOf(
-                "keyword" to query,
-                "sortType" to primarySortType,
-                "page" to page,
-                "limit" to safeLimit,
-            ),
-            page = page,
-            priceRange = priceRange,
+        data class AttemptSpec(
+            val keyword: String,
+            val sortType: Int,
+            val limit: Int,
+            val delayBeforeMs: Long,
         )
 
-        // Shopee's GraphQL gateway intermittently throws [10000]: System Error on sortType=1,
-        // long multi-word keywords, or rapid bursts. Back off and fall back to sortType=2 / simplified keyword.
-        fun isShopeeSystemError(res: StorePageResult): Boolean {
-            val e = res.error
-            return e is StoreError.Network &&
-                (e.message.contains("10000") || e.message.contains("System Error", ignoreCase = true))
+        val attempts = buildList {
+            add(AttemptSpec(cleanQuery, primarySortType, safeLimit, 0L))
+            // Fallback 1: switch to the most stable sortType (5 for PRICE_DESC to preserve high-value items; 2 otherwise)
+            val stableSort = when (primarySortType) {
+                3 -> 5
+                2 -> 5
+                else -> 2
+            }
+            add(AttemptSpec(cleanQuery, stableSort, safeLimit.coerceAtMost(15), 450L))
+            // Fallback 2: if still failing, try sales sort (2) with smaller limit (12) and/or shorter keyword
+            val secondKeyword = twoWordQuery ?: cleanQuery
+            add(AttemptSpec(secondKeyword, 2, 12, 750L))
+            // Fallback 3: core single token with sortType=2 & limit=12 (recovers 2-word phrases that trigger [10000])
+            if (singleWordQuery != null && singleWordQuery != secondKeyword) {
+                add(AttemptSpec(singleWordQuery, 2, 12, 900L))
+            }
         }
 
-        if (isShopeeSystemError(firstAttempt)) {
-            delay(650L)
-            val fallbackSort = if (primarySortType == 2) 5 else 2
-            val secondAttempt = executeOfferQuery(
-                gqlQuery = gqlQuery,
+        var lastOutcome: ShopeeCallOutcome? = null
+        for (attempt in attempts) {
+            if (attempt.delayBeforeMs > 0L) {
+                delay(attempt.delayBeforeMs)
+            }
+            val cacheKey = "search|${attempt.keyword}|${attempt.sortType}|$page|${attempt.limit}"
+            getCachedPage(cacheKey, page, priceRange)?.let { cached ->
+                return@withContext cached
+            }
+
+            val outcome = executeOfferQuery(
+                gqlQuery = searchGqlQuery,
                 variables = mapOf(
-                    "keyword" to query,
-                    "sortType" to fallbackSort,
+                    "keyword" to attempt.keyword,
+                    "sortType" to attempt.sortType,
                     "page" to page,
-                    "limit" to safeLimit,
+                    "limit" to attempt.limit,
                 ),
                 page = page,
                 priceRange = priceRange,
+                cacheKey = cacheKey,
             )
-            if (!isShopeeSystemError(secondAttempt)) {
-                return@withContext secondAttempt
+            lastOutcome = outcome
+            if (!outcome.isTransientError) {
+                return@withContext outcome.pageResult
             }
-
-            // Retry with simplified/normalized core keyword (fixes [10000] on 3+ word Portuguese phrases)
-            val tokens = query.trim().split(Regex("\\s+")).filter { it.length >= 2 }
-            val simplified = when {
-                tokens.size >= 3 -> tokens.take(2).joinToString(" ")
-                tokens.size == 2 -> tokens.first()
-                else -> query.trim()
-            }
-            delay(850L)
-            val thirdAttempt = executeOfferQuery(
-                gqlQuery = gqlQuery,
-                variables = mapOf(
-                    "keyword" to simplified,
-                    "sortType" to 2,
-                    "page" to page,
-                    "limit" to 15,
-                ),
-                page = page,
-                priceRange = priceRange,
-            )
-            if (!isShopeeSystemError(thirdAttempt)) {
-                return@withContext thirdAttempt
-            }
-
-            if (tokens.size >= 2 && simplified != tokens.first()) {
-                delay(850L)
-                return@withContext executeOfferQuery(
-                    gqlQuery = gqlQuery,
-                    variables = mapOf(
-                        "keyword" to tokens.first(),
-                        "sortType" to 2,
-                        "page" to page,
-                        "limit" to 15,
-                    ),
-                    page = page,
-                    priceRange = priceRange,
-                )
-            }
-            return@withContext thirdAttempt
         }
 
-        firstAttempt
+        lastOutcome?.pageResult ?: StorePageResult(
+            store = StoreType.SHOPEE,
+            items = emptyList(),
+            page = page,
+            hasNextPage = false,
+            error = StoreError.Network(UNSTABLE_MESSAGE),
+        )
     }
 
     /**
      * When page 1 of a keyword search is saturated with cheap accessories (e.g., R$ 15 cases for "Galaxy S24"),
-     * queries with PRICE_DESC (sortType=3) to surface full-priced main products directly.
+     * queries with PRICE_DESC (falling back to COMMISSION_DESC on [10000]) to surface full-priced main products.
      */
     suspend fun searchHighValueRecovery(
         query: String,
         priceRange: PriceRangeFilter,
         page: Int,
-        pageSize: Int = 20,
+        pageSize: Int = 15,
     ): StorePageResult = search(
         query = query,
         sort = SortOption.PRICE_DESC,
         priceRange = priceRange,
         page = page,
-        pageSize = pageSize.coerceAtMost(20),
+        pageSize = pageSize.coerceIn(10, 15),
     )
 
     suspend fun fetchWeeklyPromotions(
@@ -251,64 +336,54 @@ class ShopeeAffiliateClient(
         }
 
         if (keyword == null) {
-            val promoQuery = """
-                query WeeklyPromos(${'$'}listType: Int, ${'$'}sortType: Int, ${'$'}page: Int, ${'$'}limit: Int) {
-                  productOfferV2(listType: ${'$'}listType, sortType: ${'$'}sortType, page: ${'$'}page, limit: ${'$'}limit) {
-                    nodes {
-                      itemId
-                      productName
-                      priceMin
-                      priceMax
-                      priceDiscountRate
-                      sales
-                      ratingStar
-                      imageUrl
-                      productLink
-                      offerLink
-                      shopName
-                    }
-                    pageInfo {
-                      page
-                      limit
-                      hasNextPage
-                    }
-                  }
+            val promoAttempts = listOf(
+                Triple(promoWithListTypeQuery, mapOf("listType" to 1, "sortType" to 5, "page" to page, "limit" to 20), "promo|lt1|s5|$page"),
+                Triple(promoWithListTypeQuery, mapOf("listType" to 0, "sortType" to 2, "page" to page, "limit" to 15), "promo|lt0|s2|$page"),
+                Triple(promoNoListTypeQuery, mapOf("sortType" to 2, "page" to page, "limit" to 15), "promo|nolt|s2|$page"),
+            )
+
+            var lastOutcome: ShopeeCallOutcome? = null
+            for ((index, spec) in promoAttempts.withIndex()) {
+                if (index > 0) delay(500L * index)
+                val (gql, vars, cacheKey) = spec
+                getCachedPage(cacheKey, page, PriceRangeFilter())?.let { return@withContext it }
+
+                val outcome = executeOfferQuery(
+                    gqlQuery = gql,
+                    variables = vars,
+                    page = page,
+                    priceRange = PriceRangeFilter(),
+                    cacheKey = cacheKey,
+                )
+                lastOutcome = outcome
+                if (outcome.pageResult.items.isNotEmpty()) {
+                    return@withContext outcome.pageResult
                 }
-            """.trimIndent()
+                if (!outcome.isTransientError && outcome.pageResult.error !is StoreError.Empty) {
+                    break
+                }
+            }
 
-            val first = executeOfferQuery(
-                gqlQuery = promoQuery,
-                variables = mapOf(
-                    "listType" to 1,
-                    "sortType" to 5,
-                    "page" to page,
-                    "limit" to 20,
-                ),
-                page = page,
+            // Final fallback for ALL promos: query a broad popular keyword so the carousel never stays empty on [10000]
+            val fallbackKeyword = PromoCategory.ALL.queryKeywords[(page - 1) % PromoCategory.ALL.queryKeywords.size]
+            val kwResult = search(
+                query = fallbackKeyword,
+                sort = SortOption.BEST_SELLERS,
                 priceRange = PriceRangeFilter(),
-            )
-            if (first.items.isNotEmpty()) return@withContext first
-
-            // Fallback to general best-selling offers without listType conflict
-            delay(300L)
-            return@withContext executeOfferQuery(
-                gqlQuery = promoQuery,
-                variables = mapOf(
-                    "listType" to 0,
-                    "sortType" to 2,
-                    "page" to page,
-                    "limit" to 20,
-                ),
                 page = page,
-                priceRange = PriceRangeFilter(),
+                pageSize = 15,
             )
+            if (kwResult.items.isNotEmpty()) {
+                return@withContext kwResult
+            }
+            return@withContext lastOutcome?.pageResult ?: kwResult
         } else {
             return@withContext search(
                 query = keyword,
                 sort = SortOption.BEST_SELLERS,
                 priceRange = PriceRangeFilter(),
                 page = page,
-                pageSize = 20,
+                pageSize = 18,
             )
         }
     }
@@ -327,22 +402,44 @@ class ShopeeAffiliateClient(
             }
         """.trimIndent()
 
-        val result = executeOfferQuery(
+        val first = executeOfferQuery(
             gqlQuery = gqlQuery,
             variables = mapOf("itemId" to numericId),
             page = 1,
             priceRange = PriceRangeFilter(),
+            cacheKey = null,
         )
-        result.items.firstOrNull()?.priceBrl
+        if (first.pageResult.items.isNotEmpty()) {
+            return@withContext first.pageResult.items.firstOrNull()?.priceBrl
+        }
+        if (first.isTransientError) {
+            delay(650L)
+            val retry = executeOfferQuery(
+                gqlQuery = gqlQuery,
+                variables = mapOf("itemId" to numericId),
+                page = 1,
+                priceRange = PriceRangeFilter(),
+                cacheKey = null,
+            )
+            return@withContext retry.pageResult.items.firstOrNull()?.priceBrl
+        }
+        null
     }
 
-    private fun executeOfferQuery(
+    private suspend fun executeOfferQuery(
         gqlQuery: String,
         variables: Map<String, Any?>,
         page: Int,
         priceRange: PriceRangeFilter,
-    ): StorePageResult {
-        return try {
+        cacheKey: String?,
+    ): ShopeeCallOutcome = requestMutex.withLock {
+        val elapsed = System.currentTimeMillis() - lastRequestAtMs
+        if (lastRequestAtMs > 0L && elapsed < MIN_REQUEST_INTERVAL_MS) {
+            delay(MIN_REQUEST_INTERVAL_MS - elapsed)
+        }
+        lastRequestAtMs = System.currentTimeMillis()
+
+        try {
             val payload = requestAdapter.toJson(ShopeeGraphQlRequest(query = gqlQuery, variables = variables))
             val timestampSec = System.currentTimeMillis() / 1000L
             val authHeader = SignatureUtils.buildShopeeAuthHeader(
@@ -361,68 +458,168 @@ class ShopeeAffiliateClient(
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
+                val code = response.code
                 if (!response.isSuccessful) {
-                    return StorePageResult(
+                    val isTransientHttp = code == 429 || code in 500..599
+                    return@withLock ShopeeCallOutcome(
+                        pageResult = StorePageResult(
+                            store = StoreType.SHOPEE,
+                            items = emptyList(),
+                            page = page,
+                            hasNextPage = false,
+                            error = StoreError.Network(
+                                if (isTransientHttp) UNSTABLE_MESSAGE else "Shopee retornou erro HTTP $code.",
+                            ),
+                        ),
+                        isTransientError = isTransientHttp,
+                    )
+                }
+
+                val body = response.body?.string() ?: return@withLock ShopeeCallOutcome(
+                    pageResult = StorePageResult(
                         store = StoreType.SHOPEE,
                         items = emptyList(),
                         page = page,
                         hasNextPage = false,
-                        error = StoreError.Network("Shopee retornou erro HTTP ${response.code}."),
+                        error = StoreError.Network(UNSTABLE_MESSAGE),
+                    ),
+                    isTransientError = true,
+                )
+
+                val parsed = responseAdapter.fromJson(body)
+                val connection = parsed?.data?.productOfferV2
+                val rawOffers = connection?.nodes.orEmpty().mapNotNull { it.toProductOffer() }
+                val firstError = parsed?.errors?.firstOrNull()
+                val errMsg = firstError?.message ?: firstError?.extensions?.message
+                val errCode = firstError?.extensions?.code
+
+                // Detect Shopee GraphQL [10000] System Error / rate limit even when data.productOfferV2 is an empty node list
+                if (rawOffers.isEmpty() && (errMsg != null || errCode != null)) {
+                    val transient = isShopeeTransientGraphQlError(errCode, errMsg)
+                    return@withLock ShopeeCallOutcome(
+                        pageResult = StorePageResult(
+                            store = StoreType.SHOPEE,
+                            items = emptyList(),
+                            page = page,
+                            hasNextPage = false,
+                            error = StoreError.Network(
+                                if (transient) UNSTABLE_MESSAGE else "Não foi possível consultar a Shopee agora. Tente novamente.",
+                            ),
+                        ),
+                        isTransientError = transient,
                     )
                 }
-                val body = response.body?.string() ?: return StorePageResult(
+
+                val hasNext = connection?.pageInfo?.hasNextPage == true && rawOffers.isNotEmpty()
+                if (cacheKey != null && rawOffers.isNotEmpty()) {
+                    putCachedPage(cacheKey, rawOffers, hasNext)
+                }
+
+                val filtered = applyPriceRange(rawOffers, priceRange)
+                ShopeeCallOutcome(
+                    pageResult = StorePageResult(
+                        store = StoreType.SHOPEE,
+                        items = filtered,
+                        page = page,
+                        hasNextPage = hasNext && filtered.isNotEmpty(),
+                        error = if (filtered.isEmpty() && page == 1) StoreError.Empty else null,
+                    ),
+                    isTransientError = false,
+                )
+            }
+        } catch (_: IOException) {
+            ShopeeCallOutcome(
+                pageResult = StorePageResult(
                     store = StoreType.SHOPEE,
                     items = emptyList(),
                     page = page,
                     hasNextPage = false,
-                    error = StoreError.Network("Resposta vazia da Shopee."),
-                )
-                val parsed = responseAdapter.fromJson(body)
-                val gqlError = parsed?.errors?.firstOrNull()?.message
-                if (gqlError != null && parsed.data?.productOfferV2 == null) {
-                    return StorePageResult(
-                        store = StoreType.SHOPEE,
-                        items = emptyList(),
-                        page = page,
-                        hasNextPage = false,
-                        error = StoreError.Network("Erro na API Shopee: $gqlError"),
-                    )
-                }
-
-                val connection = parsed?.data?.productOfferV2
-                val offers = connection?.nodes.orEmpty()
-                    .mapNotNull { it.toProductOffer() }
-                    .filter { offer ->
-                        val minOk = priceRange.minBrl == null || offer.priceBrl >= priceRange.minBrl
-                        val maxOk = priceRange.maxBrl == null || offer.priceBrl <= priceRange.maxBrl
-                        minOk && maxOk
-                    }
-
-                StorePageResult(
-                    store = StoreType.SHOPEE,
-                    items = offers,
-                    page = page,
-                    hasNextPage = connection?.pageInfo?.hasNextPage == true && offers.isNotEmpty(),
-                    error = if (offers.isEmpty() && page == 1) StoreError.Empty else null,
-                )
-            }
-        } catch (_: IOException) {
-            StorePageResult(
-                store = StoreType.SHOPEE,
-                items = emptyList(),
-                page = page,
-                hasNextPage = false,
-                error = StoreError.Network("Erro de conexão com a Shopee."),
+                    error = StoreError.Network("Erro de conexão com a Shopee."),
+                ),
+                isTransientError = true,
             )
         } catch (_: Exception) {
-            StorePageResult(
-                store = StoreType.SHOPEE,
-                items = emptyList(),
-                page = page,
-                hasNextPage = false,
-                error = StoreError.Network("Falha ao consultar a Shopee."),
+            ShopeeCallOutcome(
+                pageResult = StorePageResult(
+                    store = StoreType.SHOPEE,
+                    items = emptyList(),
+                    page = page,
+                    hasNextPage = false,
+                    error = StoreError.Network(UNSTABLE_MESSAGE),
+                ),
+                isTransientError = true,
             )
         }
+    }
+
+    private fun isShopeeTransientGraphQlError(code: Int?, message: String?): Boolean {
+        if (code in setOf(10000, 10030, 10035, 11001)) return true
+        val msg = message.orEmpty()
+        return msg.contains("10000") ||
+            msg.contains("10030") ||
+            msg.contains("System Error", ignoreCase = true) ||
+            msg.contains("Too Many Requests", ignoreCase = true) ||
+            msg.contains("Rate limit", ignoreCase = true) ||
+            msg.contains("timeout", ignoreCase = true) ||
+            msg.contains("busy", ignoreCase = true)
+    }
+
+    private fun sanitizeKeyword(raw: String): String {
+        val decomposed = Normalizer.normalize(raw.lowercase(Locale.forLanguageTag("pt-BR")), Normalizer.Form.NFD)
+        return decomposed
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(48)
+    }
+
+    private fun getCachedPage(
+        cacheKey: String,
+        page: Int,
+        priceRange: PriceRangeFilter,
+    ): StorePageResult? {
+        val entry = synchronized(cacheLock) {
+            val found = responseCache[cacheKey] ?: return@synchronized null
+            if (System.currentTimeMillis() - found.cachedAtMs > CACHE_TTL_MS) {
+                responseCache.remove(cacheKey)
+                null
+            } else {
+                found
+            }
+        } ?: return null
+
+        val filtered = applyPriceRange(entry.offers, priceRange)
+        return StorePageResult(
+            store = StoreType.SHOPEE,
+            items = filtered,
+            page = page,
+            hasNextPage = entry.hasNextPage && filtered.isNotEmpty(),
+            error = if (filtered.isEmpty() && page == 1) StoreError.Empty else null,
+        )
+    }
+
+    private fun putCachedPage(
+        cacheKey: String,
+        offers: List<ProductOffer>,
+        hasNextPage: Boolean,
+    ) {
+        synchronized(cacheLock) {
+            responseCache[cacheKey] = CachedShopeePage(
+                offers = offers,
+                hasNextPage = hasNextPage,
+                cachedAtMs = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    private fun applyPriceRange(
+        offers: List<ProductOffer>,
+        priceRange: PriceRangeFilter,
+    ): List<ProductOffer> = offers.filter { offer ->
+        val minOk = priceRange.minBrl == null || offer.priceBrl >= priceRange.minBrl
+        val maxOk = priceRange.maxBrl == null || offer.priceBrl <= priceRange.maxBrl
+        minOk && maxOk
     }
 
     private fun ShopeeProductNode.toProductOffer(): ProductOffer? {
@@ -457,5 +654,12 @@ class ShopeeAffiliateClient(
             soldCount = sales,
             rating = ratingStar?.toDoubleOrNull(),
         )
+    }
+
+    companion object {
+        private const val MIN_REQUEST_INTERVAL_MS = 550L
+        private const val CACHE_TTL_MS = 90_000L
+        private const val UNSTABLE_MESSAGE =
+            "A Shopee está temporariamente instável. Toque em Tentar novamente em instantes."
     }
 }

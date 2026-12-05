@@ -60,21 +60,60 @@ class AliExpressAffiliateClient(
             "sort" to aliSort,
         )
 
-        val serverMin = priceRange.minBrl ?: effectiveMinPriceBrl
-        serverMin?.let { min ->
+        val userMin = priceRange.minBrl
+        val softServerMin = if (userMin != null) {
+            userMin
+        } else {
+            // AliExpress min_sale_price may be interpreted in USD cents on some gateways;
+            // scale smart floors conservatively (~25%) to skip R$ 5-40 cables/cases without hiding real electronics.
+            effectiveMinPriceBrl?.let { (it * 0.25).coerceAtLeast(25.0) }
+        }
+        softServerMin?.let { min ->
             params["min_sale_price"] = (min * 100).toLong().toString()
         }
         priceRange.maxBrl?.let { max ->
             params["max_sale_price"] = (max * 100).toLong().toString()
         }
 
-        executeProductListCall(
+        val firstAttempt = executeProductListCall(
             methodParams = params,
             responseRootKey = "aliexpress_affiliate_product_query_response",
             page = page,
             priceRange = priceRange,
         )
+
+        // If the soft server min_sale_price yielded 0 items, retry cleanly without min_sale_price
+        // and let local BRL filtering evaluate exact target_sale_price values.
+        if (firstAttempt.items.isEmpty() && userMin == null && softServerMin != null && page == 1) {
+            val unrestrictedParams = HashMap(params).apply { remove("min_sale_price") }
+            val fallback = executeProductListCall(
+                methodParams = unrestrictedParams,
+                responseRootKey = "aliexpress_affiliate_product_query_response",
+                page = page,
+                priceRange = priceRange,
+            )
+            if (fallback.items.isNotEmpty()) {
+                return@withContext fallback
+            }
+        }
+
+        firstAttempt
     }
+
+    suspend fun searchHighValueRecovery(
+        query: String,
+        priceRange: PriceRangeFilter,
+        page: Int,
+        pageSize: Int = 40,
+        effectiveMinPriceBrl: Double? = null,
+    ): StorePageResult = search(
+        query = query,
+        sort = SortOption.PRICE_DESC,
+        priceRange = priceRange,
+        page = page,
+        pageSize = pageSize,
+        effectiveMinPriceBrl = effectiveMinPriceBrl,
+    )
 
     suspend fun fetchWeeklyPromotions(
         category: PromoCategory,

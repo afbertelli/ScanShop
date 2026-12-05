@@ -65,7 +65,6 @@ fun StoreCarouselSection(
     onShareOffer: (ProductOffer) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
-    onConnectMercadoLivre: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val storeColors = LocalStoreColors.current
@@ -89,30 +88,30 @@ fun StoreCarouselSection(
         modifier = modifier
             .fillMaxWidth()
             .testTag("store_section_${feedState.store.id}"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // Store Header Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = storeColors.badgeContainer(feedState.store),
                 ) {
                     Text(
                         text = feedState.store.displayName,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = storeColors.badgeContent(feedState.store),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                     )
                 }
 
@@ -154,8 +153,8 @@ fun StoreCarouselSection(
             feedState.items.isNotEmpty() -> {
                 LazyRow(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("store_carousel_${feedState.store.id}"),
@@ -163,6 +162,7 @@ fun StoreCarouselSection(
                     items(
                         items = feedState.items,
                         key = { it.id },
+                        contentType = { "product_offer" },
                     ) { offer ->
                         ProductOfferCard(
                             offer = offer,
@@ -175,11 +175,14 @@ fun StoreCarouselSection(
                     }
 
                     if (feedState.isLoadingMore) {
-                        item(key = "loading_more_${feedState.store.id}") {
+                        item(
+                            key = "loading_more_${feedState.store.id}",
+                            contentType = "loading_more",
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .width(120.dp)
-                                    .height(276.dp),
+                                    .width(108.dp)
+                                    .height(228.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(
@@ -214,21 +217,13 @@ fun StoreCarouselSection(
             }
 
             feedState.error is StoreError.Network -> {
-                val showMlConnect = feedState.store == com.example.domain.model.StoreType.MERCADO_LIVRE &&
-                    onConnectMercadoLivre != null
                 StoreStatusBanner(
                     icon = Icons.Outlined.CloudOff,
                     title = feedState.error.message,
-                    body = if (showMlConnect) {
-                        "Conecte sua conta Mercado Livre (OAuth oficial) para liberar buscas e preços em R$ nesta rede."
-                    } else {
-                        stringResource(R.string.store_error_generic)
-                    },
+                    body = stringResource(R.string.store_error_generic),
                     showRetry = true,
                     onRetry = onRetry,
                     testTag = "retry_btn_${feedState.store.id}",
-                    primaryActionLabel = if (showMlConnect) "Conectar conta ML" else null,
-                    onPrimaryAction = onConnectMercadoLivre,
                 )
             }
 
@@ -271,48 +266,48 @@ private fun LoadingSkeletonRow() {
     )
 
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         userScrollEnabled = false,
     ) {
         items(3) {
             Card(
                 modifier = Modifier
-                    .width(214.dp)
-                    .height(276.dp),
-                shape = RoundedCornerShape(18.dp),
+                    .width(188.dp)
+                    .height(228.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
+                Column(modifier = Modifier.padding(10.dp)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(132.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)),
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.55f)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .height(104.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)),
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(16.dp)
+                            .fillMaxWidth(0.55f)
+                            .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)),
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.6f)
-                            .height(22.dp)
+                            .height(20.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = alpha)),
                     )
@@ -330,113 +325,61 @@ private fun StoreStatusBanner(
     showRetry: Boolean,
     onRetry: () -> Unit,
     testTag: String,
-    primaryActionLabel: String? = null,
-    onPrimaryAction: (() -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(16.dp),
+            .padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(26.dp),
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = body,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (showRetry && primaryActionLabel == null) {
-                    FilledTonalButton(
-                        onClick = onRetry,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag(testTag),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(ButtonDefaults.IconSize),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.store_retry),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                }
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-
-            if (primaryActionLabel != null && onPrimaryAction != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (showRetry) {
+                FilledTonalButton(
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag(testTag),
                 ) {
-                    androidx.compose.material3.Button(
-                        onClick = onPrimaryAction,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("connect_ml_oauth_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Key,
-                            contentDescription = null,
-                            modifier = Modifier.size(ButtonDefaults.IconSize),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = primaryActionLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                    if (showRetry) {
-                        FilledTonalButton(
-                            onClick = onRetry,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag(testTag),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(ButtonDefaults.IconSize),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.store_retry),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonDefaults.IconSize),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.store_retry),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
             }
         }

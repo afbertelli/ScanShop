@@ -119,6 +119,41 @@ object AffiliateLinkBuilder {
         StoreType.ALIEXPRESS -> "https://pt.aliexpress.com/?utm_source=ScanShop"
     }
 
+    fun buildMercadoLivreBrowseUrl(query: String): String {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            return "https://www.mercadolivre.com.br/ofertas"
+        }
+        val slug = java.text.Normalizer.normalize(trimmed.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .trim()
+            .replace(Regex("\\s+"), "-")
+        return if (slug.isBlank()) {
+            "https://www.mercadolivre.com.br/ofertas"
+        } else {
+            "https://lista.mercadolivre.com.br/${Uri.encode(slug)}"
+        }
+    }
+
+    fun buildDirectSearchUrl(store: StoreType, query: String): String {
+        val trimmed = query.trim()
+        val rawUrl = when (store) {
+            StoreType.MERCADO_LIVRE -> buildMercadoLivreBrowseUrl(trimmed)
+            StoreType.SHOPEE -> if (trimmed.isBlank()) {
+                "https://shopee.com.br/flash_sale"
+            } else {
+                "https://shopee.com.br/search?keyword=${Uri.encode(trimmed)}"
+            }
+            StoreType.ALIEXPRESS -> if (trimmed.isBlank()) {
+                "https://pt.aliexpress.com/"
+            } else {
+                "https://pt.aliexpress.com/wholesale?SearchText=${Uri.encode(trimmed)}"
+            }
+        }
+        return buildAffiliateUrl(store, rawUrl)
+    }
+
     /**
      * Opens the offer directly in the official marketplace app if installed,
      * otherwise falls back cleanly to the default browser.

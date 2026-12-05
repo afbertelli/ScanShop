@@ -3,17 +3,19 @@ package com.example
 import android.content.Context
 import com.example.data.local.ScanShopDatabase
 import com.example.data.remote.AliExpressAffiliateClient
-import com.example.data.remote.MercadoLivreAuthManager
 import com.example.data.remote.MercadoLivreClient
 import com.example.data.remote.ShopeeAffiliateClient
 import com.example.data.repository.FavoritesRepository
 import com.example.data.repository.StoreRepository
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import okhttp3.Cache
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -51,35 +53,59 @@ private class InMemoryCookieJar : CookieJar {
 
 class AppContainer(context: Context) {
 
-    private val moshi: Moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val appContext = context.applicationContext
 
-    // Secure OkHttpClient: no body/header logging to guarantee credentials & signatures are never leaked to logs
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .cookieJar(InMemoryCookieJar())
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    private val moshi: Moshi by lazy {
+        Moshi.Builder()
+            .addLast(KotlinJsonAdapterFactory())
+            .build()
+    }
 
-    private val database: ScanShopDatabase = ScanShopDatabase.getInstance(context)
+    // Shared OkHttpClient with connection pooling, disk HTTP cache, and zero credential logging
+    val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(InMemoryCookieJar())
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .cache(Cache(File(appContext.cacheDir, "scanshop_http_cache"), 15L * 1024L * 1024L))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
-    val mercadoLivreAuthManager: MercadoLivreAuthManager = MercadoLivreAuthManager(context, httpClient)
+    private val database: ScanShopDatabase by lazy {
+        ScanShopDatabase.getInstance(appContext)
+    }
 
-    private val mercadoLivreClient = MercadoLivreClient(httpClient, moshi, mercadoLivreAuthManager)
-    private val shopeeClient = ShopeeAffiliateClient(httpClient, moshi)
-    private val aliExpressClient = AliExpressAffiliateClient(httpClient)
+    private val mercadoLivreClient: MercadoLivreClient by lazy {
+        MercadoLivreClient(httpClient, moshi)
+    }
 
-    val storeRepository: StoreRepository = StoreRepository(
-        mercadoLivreClient = mercadoLivreClient,
-        shopeeClient = shopeeClient,
-        aliExpressClient = aliExpressClient,
-    )
+    private val shopeeClient: ShopeeAffiliateClient by lazy {
+        ShopeeAffiliateClient(httpClient, moshi)
+    }
 
-    val favoritesRepository: FavoritesRepository = FavoritesRepository(
-        favoriteDao = database.favoriteDao(),
-        storeRepository = storeRepository,
-    )
+    private val aliExpressClient: AliExpressAffiliateClient by lazy {
+        AliExpressAffiliateClient(httpClient)
+    }
+
+    val storeRepository: StoreRepository by lazy {
+        StoreRepository(
+            mercadoLivreClient = mercadoLivreClient,
+            shopeeClient = shopeeClient,
+            aliExpressClient = aliExpressClient,
+        )
+    }
+
+    val favoritesRepository: FavoritesRepository by lazy {
+        FavoritesRepository(
+            favoriteDao = database.favoriteDao(),
+            storeRepository = storeRepository,
+        )
+    }
+
+    val recentSearchStore: com.example.data.local.RecentSearchStore by lazy {
+        com.example.data.local.RecentSearchStore(appContext)
+    }
 }

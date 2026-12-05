@@ -1,11 +1,17 @@
 package com.example
 
 import com.example.data.remote.SignatureUtils
+import com.example.data.repository.StoreRepository
+import com.example.domain.logic.AutocompleteSource
 import com.example.domain.logic.CurrencyFormatter
 import com.example.domain.logic.IntentParser
+import com.example.domain.logic.SearchAutocompleteEngine
 import com.example.domain.model.MatchLevel
 import com.example.domain.model.ProductOffer
+import com.example.domain.model.SortOption
+import com.example.domain.model.StoreFeedState
 import com.example.domain.model.StoreType
+import com.example.ui.screens.search.SearchUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -134,6 +140,204 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun `smartv canonicalizes to smart tv accepts real tvs and blocks speakers hds and remotes`() {
+        val intent = IntentParser.parse("smartv")
+        assertEquals("smart tv", intent.searchQuery)
+        assertEquals("TVs", intent.detectedCategory)
+
+        val baseOffer = ProductOffer(
+            id = "tv_1",
+            externalId = "1",
+            store = StoreType.SHOPEE,
+            title = "Smart TV 50 LG 4K UHD ThinQ AI WebOS Controle Remoto Smart Magic",
+            priceBrl = 2199.0,
+            imageUrl = "https://example.com/tv.jpg",
+            rawUrl = "https://shopee.com.br/item/1",
+            affiliateUrl = "https://shopee.com.br/item/1",
+        )
+        val philcoWithConverter = baseOffer.copy(
+            id = "tv_2",
+            title = "Smart TV 32 Philco LED HD Roku TV Conversor Digital Integrado",
+            priceBrl = 1099.0,
+        )
+        val televisorAlias = baseOffer.copy(
+            id = "tv_3",
+            store = StoreType.ALIEXPRESS,
+            title = "Televisor 43 Polegadas Full HD Android TV LED Wi-Fi",
+            priceBrl = 1349.0,
+        )
+        val speakerSpam = baseOffer.copy(
+            id = "spam_1",
+            title = "Caixa de Som Speaker P2 USB para Computador e Notebook Smartv",
+            priceBrl = 109.90,
+        )
+        val hddSpam = baseOffer.copy(
+            id = "spam_2",
+            title = "Hd Externo 1tera ou 500gb Portátil Usb 3.0 Para Pc Notebook Smartv",
+            priceBrl = 339.0,
+        )
+        val remoteSpam = baseOffer.copy(
+            id = "spam_3",
+            title = "Controle Remoto Original para Smart TV LG ThinQ AI",
+            priceBrl = 59.90,
+        )
+        val tvBoxSpam = baseOffer.copy(
+            id = "spam_4",
+            title = "Smart TV Box MXQ Pro 4K 5G Android 11 Transforma TV em Smart",
+            priceBrl = 520.0,
+        )
+
+        assertNotNull(IntentParser.evaluateAndScore(baseOffer, intent, smartFilterEnabled = true))
+        assertNotNull(IntentParser.evaluateAndScore(philcoWithConverter, intent, smartFilterEnabled = true))
+        assertNotNull(IntentParser.evaluateAndScore(televisorAlias, intent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(speakerSpam, intent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(hddSpam, intent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(remoteSpam, intent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(tvBoxSpam, intent, smartFilterEnabled = true))
+    }
+
+    @Test
+    fun `glued electronics queries canonicalize and preserve directional brand accuracy`() {
+        assertEquals("air fryer", IntentParser.parse("airfryer").searchQuery)
+        assertEquals("notebook", IntentParser.parse("notbook").searchQuery)
+        assertEquals("fone bluetooth", IntentParser.parse("fonebluetooth").searchQuery)
+        assertEquals("caixa de som", IntentParser.parse("caixadesom").searchQuery)
+        assertEquals("tv box", IntentParser.parse("tvbox").searchQuery)
+        assertEquals("micro ondas", IntentParser.parse("microondas").searchQuery)
+        assertEquals("ar condicionado", IntentParser.parse("arcondicionado").searchQuery)
+        assertEquals("placa mae", IntentParser.parse("placamae").searchQuery)
+        assertEquals("iphone 15", IntentParser.parse("iphone15").searchQuery)
+        assertEquals("galaxy s24", IntentParser.parse("galaxys24").searchQuery)
+        assertEquals("rtx 4060", IntentParser.parse("rtx4060").searchQuery)
+
+        // Directional synonyms: "celular" accepts Galaxy/Smartphone, but "iphone 15" rejects Motorola
+        val genericPhoneIntent = IntentParser.parse("celular")
+        val iphoneIntent = IntentParser.parse("iphone 15")
+        val motoOffer = ProductOffer(
+            id = "m_1",
+            externalId = "m1",
+            store = StoreType.MERCADO_LIVRE,
+            title = "Smartphone Motorola Moto G15 128GB Tela LCD 6.5 Micro SD",
+            priceBrl = 899.0,
+            imageUrl = "https://example.com/m.jpg",
+            rawUrl = "https://www.mercadolivre.com.br/p/MLB2",
+            affiliateUrl = "https://www.mercadolivre.com.br/p/MLB2",
+        )
+        assertNotNull(IntentParser.evaluateAndScore(motoOffer, genericPhoneIntent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(motoOffer, iphoneIntent, smartFilterEnabled = true))
+
+        // Leading-subject vs spec tolerance: smartwatch mentioning strap passes; strap listing rejected
+        val watchIntent = IntentParser.parse("smartwatch")
+        val realWatch = motoOffer.copy(
+            id = "w_1",
+            title = "Smartwatch Amazfit Bip 5 GPS AMOLED Pulseira Silicone Preto",
+            priceBrl = 499.0,
+        )
+        val watchStrap = motoOffer.copy(
+            id = "w_2",
+            title = "Pulseira Silicone 22mm Compatível com Smartwatch Amazfit Bip 5",
+            priceBrl = 79.0,
+        )
+        assertNotNull(IntentParser.evaluateAndScore(realWatch, watchIntent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(watchStrap, watchIntent, smartFilterEnabled = true))
+
+        // Air Fryer mentioning bonus silicone mold passes; standalone silicone mold rejected
+        val fryerIntent = IntentParser.parse("airfryer")
+        val realFryer = motoOffer.copy(
+            id = "af_1",
+            title = "Fritadeira Elétrica Air Fryer Mondial 5L + Forma Silicone Brinde",
+            priceBrl = 349.0,
+        )
+        val moldOnly = motoOffer.copy(
+            id = "af_2",
+            title = "Forma Silicone Reutilizável para Air Fryer 5L",
+            priceBrl = 150.0,
+        )
+        assertNotNull(IntentParser.evaluateAndScore(realFryer, fryerIntent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(moldOnly, fryerIntent, smartFilterEnabled = true))
+    }
+
+    @Test
+    fun `precision rules enforce strict models variants specs used demotion outliers fuzzy typos and aliexpress english`() {
+        // 1. Fuzzy typo correction
+        assertEquals("motorola", IntentParser.parse("motorolla").searchQuery)
+        assertEquals("electrolux", IntentParser.parse("eletrolux").searchQuery)
+        assertEquals("playstation 5", IntentParser.parse("playstetion 5").searchQuery)
+        assertEquals("parafusadeira", IntentParser.parse("parafuzadeira").searchQuery)
+
+        val baseOffer = ProductOffer(
+            id = "p_1",
+            externalId = "1",
+            store = StoreType.MERCADO_LIVRE,
+            title = "Apple iPhone 15 256GB Preto Novo Lacrado",
+            priceBrl = 4799.0,
+            imageUrl = "https://example.com/1.jpg",
+            rawUrl = "https://www.mercadolivre.com.br/p/MLB1",
+            affiliateUrl = "https://www.mercadolivre.com.br/p/MLB1",
+        )
+
+        // 2. Strict model & variant enforcement
+        val iphone15Intent = IntentParser.parse("iPhone 15 256GB")
+        val iphone14 = baseOffer.copy(id = "p_2", title = "Apple iPhone 14 256GB Preto")
+        val iphone15_128 = baseOffer.copy(id = "p_3", title = "Apple iPhone 15 128GB Preto")
+        val iphone15Used = baseOffer.copy(id = "p_4", title = "Apple iPhone 15 256GB Preto Seminovo Vitrine")
+        val iphone15Broken = baseOffer.copy(id = "p_5", title = "Apple iPhone 15 256GB Com Defeito Para Retirada de Pecas")
+
+        val s256 = IntentParser.evaluateAndScore(baseOffer, iphone15Intent, smartFilterEnabled = true)
+        val s128 = IntentParser.evaluateAndScore(iphone15_128, iphone15Intent, smartFilterEnabled = true)
+        val sUsed = IntentParser.evaluateAndScore(iphone15Used, iphone15Intent, smartFilterEnabled = true)
+
+        assertNotNull(s256)
+        assertNull(IntentParser.evaluateAndScore(iphone14, iphone15Intent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(iphone15Broken, iphone15Intent, smartFilterEnabled = true))
+        assertNotNull(s128)
+        assertNotNull(sUsed)
+        assertTrue((s256?.matchScore ?: 0) > (s128?.matchScore ?: 0))
+        assertTrue((s256?.matchScore ?: 0) > (sUsed?.matchScore ?: 0))
+
+        // Variant enforcement: "Galaxy S24 Ultra" rejects base "Galaxy S24"
+        val ultraIntent = IntentParser.parse("Galaxy S24 Ultra")
+        val realUltra = baseOffer.copy(id = "u_1", title = "Samsung Galaxy S24 Ultra 5G 256GB Titânio", priceBrl = 5899.0)
+        val baseS24 = baseOffer.copy(id = "u_2", title = "Samsung Galaxy S24 5G 256GB Preto", priceBrl = 3699.0)
+        assertNotNull(IntentParser.evaluateAndScore(realUltra, ultraIntent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(baseS24, ultraIntent, smartFilterEnabled = true))
+
+        // 3. Voltage attribute precision (220v beats 127v)
+        val fryer220Intent = IntentParser.parse("Air Fryer 220v")
+        val fryer220 = baseOffer.copy(id = "v_1", title = "Fritadeira Air Fryer Mondial 5L 220v", priceBrl = 329.0)
+        val fryer127 = baseOffer.copy(id = "v_2", title = "Fritadeira Air Fryer Mondial 5L 127v", priceBrl = 329.0)
+        val score220 = IntentParser.evaluateAndScore(fryer220, fryer220Intent, smartFilterEnabled = true)?.matchScore ?: 0
+        val score127 = IntentParser.evaluateAndScore(fryer127, fryer220Intent, smartFilterEnabled = true)?.matchScore ?: 0
+        assertTrue(score220 > score127)
+
+        // 4. Batch median-price outlier filter
+        val espressoIntent = IntentParser.parse("cafeteira expresso")
+        val batch = listOf(
+            baseOffer.copy(id = "e_1", title = "Cafeteira Expresso Oster", priceBrl = 899.0),
+            baseOffer.copy(id = "e_2", title = "Cafeteira Expresso Philco", priceBrl = 699.0),
+            baseOffer.copy(id = "e_3", title = "Cafeteira Expresso Mondial", priceBrl = 799.0),
+            baseOffer.copy(id = "e_4", title = "Cafeteira Expresso Electrolux", priceBrl = 949.0),
+            baseOffer.copy(id = "e_5", title = "Cafeteira Expresso Tramontina", priceBrl = 1199.0),
+            baseOffer.copy(id = "e_spam", title = "Cafeteira Expresso Borracha Anel", priceBrl = 39.0),
+        )
+        val filteredBatch = IntentParser.filterPriceOutliers(batch, espressoIntent, smartFilterEnabled = true)
+        assertEquals(5, filteredBatch.size)
+        assertTrue(filteredBatch.none { it.id == "e_spam" })
+
+        // 5. AliExpress English fallback queries & English title matching
+        val drillIntent = IntentParser.parse("parafusadeira")
+        val enQueries = IntentParser.buildAliExpressEnglishQueries(drillIntent)
+        assertTrue(enQueries.contains("cordless electric drill"))
+        val aliDrill = baseOffer.copy(
+            id = "ali_drill",
+            store = StoreType.ALIEXPRESS,
+            title = "Brushless Cordless Electric Drill 21V Rechargeable",
+            priceBrl = 189.0,
+        )
+        assertNotNull(IntentParser.evaluateAndScore(aliDrill, drillIntent, smartFilterEnabled = true))
+    }
+
+    @Test
     fun `signature utils produce deterministic hex hashes`() {
         val header = SignatureUtils.buildShopeeAuthHeader(
             appId = "12345",
@@ -147,5 +351,161 @@ class ExampleUnitTest {
             "test_secret",
         )
         assertEquals(64, aliSig.length)
+    }
+
+    @Test
+    fun `search ui state computes best deal savings and filters by store and free shipping`() {
+        val mlOffer = ProductOffer(
+            id = "ml_1",
+            externalId = "1",
+            store = StoreType.MERCADO_LIVRE,
+            title = "Smart TV 50 LG 4K",
+            priceBrl = 2299.0,
+            imageUrl = "https://example.com/1.jpg",
+            rawUrl = "https://ml.com/1",
+            affiliateUrl = "https://ml.com/1",
+            freeShipping = true,
+        )
+        val shopeeOffer = mlOffer.copy(
+            id = "sh_1",
+            store = StoreType.SHOPEE,
+            priceBrl = 2099.0,
+            freeShipping = false,
+        )
+        val aliOffer = mlOffer.copy(
+            id = "ali_1",
+            store = StoreType.ALIEXPRESS,
+            priceBrl = 2499.0,
+            freeShipping = true,
+        )
+
+        val feeds = mapOf(
+            StoreType.MERCADO_LIVRE to StoreFeedState(StoreType.MERCADO_LIVRE, items = listOf(mlOffer), respondedAtMs = 100L),
+            StoreType.SHOPEE to StoreFeedState(StoreType.SHOPEE, items = listOf(shopeeOffer), respondedAtMs = 200L),
+            StoreType.ALIEXPRESS to StoreFeedState(StoreType.ALIEXPRESS, items = listOf(aliOffer), respondedAtMs = 300L),
+        )
+
+        val stateAll = SearchUiState(
+            hasSearched = true,
+            storeFeeds = feeds,
+        )
+        val bestAll = stateAll.computeBestDeal(stateAll.orderedStores)
+        assertNotNull(bestAll)
+        assertEquals("sh_1", bestAll?.bestOffer?.id)
+        assertEquals(StoreType.MERCADO_LIVRE, bestAll?.runnerUpStore)
+        assertEquals(200.0, bestAll?.savingsVsRunnerUpBrl ?: 0.0, 0.01)
+        assertEquals(3, bestAll?.lowestByStore?.size)
+
+        // Free-shipping filter excludes Shopee paid-shipping offer so ML becomes best deal
+        val stateFree = stateAll.copy(freeShippingOnly = true)
+        val freeOrdered = stateFree.orderedStores
+        val bestFree = stateFree.computeBestDeal(freeOrdered)
+        assertNotNull(bestFree)
+        assertEquals("ml_1", bestFree?.bestOffer?.id)
+        assertEquals(StoreType.ALIEXPRESS, bestFree?.runnerUpStore)
+        assertEquals(200.0, bestFree?.savingsVsRunnerUpBrl ?: 0.0, 0.01)
+
+        // Store filter hides Mercado Livre & AliExpress
+        val stateOnlyShopee = stateAll.copy(enabledStores = setOf(StoreType.SHOPEE))
+        assertEquals(1, stateOnlyShopee.orderedStores.size)
+        assertEquals(StoreType.SHOPEE, stateOnlyShopee.orderedStores.first().store)
+    }
+
+    @Test
+    fun `relevance ranking multi-pack detection plural stemming and local autocomplete work accurately`() {
+        // #3 Relevance ranking favors quality (free shipping, rating, sales) and lower price on ties
+        val expensiveBasic = ProductOffer(
+            id = "o_1",
+            externalId = "1",
+            store = StoreType.MERCADO_LIVRE,
+            title = "Smart TV 50 LG 4K",
+            priceBrl = 2599.0,
+            imageUrl = "https://example.com/1.jpg",
+            rawUrl = "https://ml.com/1",
+            affiliateUrl = "https://ml.com/1",
+            matchScore = 95,
+            freeShipping = false,
+            soldCount = 10,
+        )
+        val cheaperBetter = expensiveBasic.copy(
+            id = "o_2",
+            priceBrl = 2199.0,
+            freeShipping = true,
+            rating = 4.8,
+            soldCount = 120,
+        )
+        val sameQualityCheaper = cheaperBetter.copy(
+            id = "o_3",
+            priceBrl = 2099.0,
+        )
+        val ranked = StoreRepository.rankOffers(
+            listOf(expensiveBasic, cheaperBetter, sameQualityCheaper),
+            SortOption.RELEVANCE,
+        )
+        assertEquals(listOf("o_3", "o_2", "o_1"), ranked.map { it.id })
+
+        // #4 Multi-pack / wholesale detection
+        val chairIntent = IntentParser.parse("cadeira gamer")
+        val singleChair = expensiveBasic.copy(
+            id = "c_1",
+            title = "Cadeira Gamer Ergonômica Reclinável Preta",
+            priceBrl = 699.0,
+        )
+        val packFourChairs = singleChair.copy(
+            id = "c_4",
+            title = "Kit 4 Cadeiras Gamer Ergonômicas Reclináveis",
+            priceBrl = 2599.0,
+        )
+        val wholesaleChairs = singleChair.copy(
+            id = "c_bulk",
+            title = "Atacado Lote 10 Cadeiras Gamer Revenda",
+            priceBrl = 5999.0,
+        )
+        val scoredSingle = IntentParser.evaluateAndScore(singleChair, chairIntent, smartFilterEnabled = true)
+        val scoredPack4 = IntentParser.evaluateAndScore(packFourChairs, chairIntent, smartFilterEnabled = true)
+        assertNotNull(scoredSingle)
+        assertNotNull(scoredPack4)
+        assertTrue((scoredSingle?.matchScore ?: 0) > (scoredPack4?.matchScore ?: 0))
+        assertNull(IntentParser.evaluateAndScore(wholesaleChairs, chairIntent, smartFilterEnabled = true))
+
+        // When user explicitly asks for "kit 4 cadeiras", multi-pack is NOT demoted
+        val kitIntent = IntentParser.parse("kit 4 cadeiras gamer")
+        val scoredKitWanted = IntentParser.evaluateAndScore(packFourChairs, kitIntent, smartFilterEnabled = true)
+        assertNotNull(scoredKitWanted)
+        assertTrue((scoredKitWanted?.matchScore ?: 0) >= 80)
+
+        // #5a Portuguese plural/singular stemming
+        assertEquals("parafusadeira", IntentParser.stemPortugueseWord("parafusadeiras"))
+        assertEquals("fogao", IntentParser.stemPortugueseWord("fogoes"))
+        assertEquals("televisor", IntentParser.stemPortugueseWord("televisores"))
+        assertEquals("airpods", IntentParser.stemPortugueseWord("airpods"))
+        val pluralDrillIntent = IntentParser.parse("parafusadeiras bosch")
+        assertEquals("Ferramentas", pluralDrillIntent.detectedCategory)
+        val singularDrillOffer = singleChair.copy(
+            id = "d_1",
+            title = "Parafusadeira e Furadeira Bosch GSR 120-LI 12V",
+            priceBrl = 429.0,
+        )
+        val scoredDrill = IntentParser.evaluateAndScore(singularDrillOffer, pluralDrillIntent, smartFilterEnabled = true)
+        assertNotNull(scoredDrill)
+        assertEquals(MatchLevel.HIGH, scoredDrill?.matchLevel)
+
+        // #5b Instant local autocomplete
+        val typoSuggestions = SearchAutocompleteEngine.suggest(
+            rawInput = "smartv",
+            recentSearches = listOf("Smart TV 50 LG"),
+            liveTrends = listOf("Smart TV 43"),
+        )
+        assertTrue(typoSuggestions.isNotEmpty())
+        assertEquals(AutocompleteSource.CORRECTION, typoSuggestions.first().source)
+        assertEquals("smart tv", typoSuggestions.first().query)
+        assertTrue(typoSuggestions.any { it.source == AutocompleteSource.RECENT && it.query == "Smart TV 50 LG" })
+
+        val prefixSuggestions = SearchAutocompleteEngine.suggest(
+            rawInput = "airf",
+            recentSearches = emptyList(),
+            liveTrends = emptyList(),
+        )
+        assertTrue(prefixSuggestions.any { it.query.contains("Air Fryer", ignoreCase = true) })
     }
 }

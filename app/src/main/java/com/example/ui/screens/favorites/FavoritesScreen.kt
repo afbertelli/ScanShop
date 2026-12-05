@@ -69,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.domain.logic.AffiliateLinkBuilder
 import com.example.domain.logic.CurrencyFormatter
@@ -122,27 +123,27 @@ fun FavoritesScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_empty_favorites_1796402469450),
                         contentDescription = stringResource(R.string.favorites_empty_title),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(175.dp)
-                            .clip(RoundedCornerShape(16.dp)),
+                            .height(140.dp)
+                            .clip(RoundedCornerShape(14.dp)),
                         contentScale = ContentScale.Crop,
                     )
                     Text(
                         text = stringResource(R.string.favorites_empty_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = stringResource(R.string.favorites_empty_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -153,14 +154,14 @@ fun FavoritesScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Action Bar: Check Prices Now + Clear All
         item(key = "favorites_actions") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledTonalButton(
@@ -365,101 +366,124 @@ private fun FavoriteItemCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (reached) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = storeColors.priceDropAccent,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TrendingDown,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.target_price_reached_badge),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                    }
-                }
-            }
-
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(86.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(Color.White),
                 ) {
+                    val context = LocalContext.current
+                    val thumbRequest = remember(favorite.imageUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(favorite.imageUrl)
+                            .size(220, 220)
+                            .crossfade(true)
+                            .build()
+                    }
                     AsyncImage(
-                        model = favorite.imageUrl,
+                        model = thumbRequest,
                         contentDescription = favorite.title,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(6.dp),
+                            .padding(4.dp),
                         contentScale = ContentScale.Fit,
                     )
                 }
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = storeColors.badgeContainer(favorite.store),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Text(
-                            text = favorite.store.displayName,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = storeColors.badgeContent(favorite.store),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = storeColors.badgeContainer(favorite.store),
+                        ) {
+                            Text(
+                                text = favorite.store.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = storeColors.badgeContent(favorite.store),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+
+                        if (reached) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = storeColors.priceDropAccent,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.TrendingDown,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.target_price_reached_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Text(
                         text = favorite.title,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
 
-                    Text(
-                        text = if (favorite.currentPriceBrl > 0.0) {
-                            CurrencyFormatter.formatBrl(favorite.currentPriceBrl)
-                        } else {
-                            "Toque em atualizar preço"
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (reached) storeColors.priceDropAccent else MaterialTheme.colorScheme.primary,
-                    )
-
-                    Text(
-                        text = "${stringResource(R.string.last_checked_prefix)} ${CurrencyFormatter.formatTimestamp(favorite.lastCheckedAt)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (favorite.currentPriceBrl > 0.0) {
+                                CurrencyFormatter.formatBrl(favorite.currentPriceBrl)
+                            } else {
+                                "Atualizar preço"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (reached) storeColors.priceDropAccent else MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = CurrencyFormatter.formatTimestamp(favorite.lastCheckedAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
-            // Target Price Pill + Actions
+            // Target Price Pill + Actions (preserves 48dp accessible touch targets)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -467,7 +491,7 @@ private fun FavoriteItemCard(
             ) {
                 FilledTonalButton(
                     onClick = onEditTargetPrice,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("set_target_price_btn_${favorite.id}"),
@@ -479,14 +503,14 @@ private fun FavoriteItemCard(
                             Icons.Outlined.NotificationsNone
                         },
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = favorite.targetPriceBrl?.let {
                             "Meta: ${CurrencyFormatter.formatBrl(it)}"
                         } ?: stringResource(R.string.target_price_set),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
 
@@ -500,6 +524,7 @@ private fun FavoriteItemCard(
                         Icon(
                             imageVector = Icons.Outlined.Share,
                             contentDescription = stringResource(R.string.cd_share_offer),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                     IconButton(
@@ -512,6 +537,7 @@ private fun FavoriteItemCard(
                             imageVector = Icons.Outlined.Delete,
                             contentDescription = stringResource(R.string.cd_favorite_remove),
                             tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }

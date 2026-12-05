@@ -116,6 +116,7 @@ data class SearchIntent(
     val detectedCategory: String?,
     val userWantsAccessory: Boolean,
     val estimatedMinMainItemPrice: Double?,
+    val searchQuery: String = rawQuery,
 )
 
 data class PriceRangeFilter(

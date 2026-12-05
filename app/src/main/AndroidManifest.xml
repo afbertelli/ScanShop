@@ -43,17 +43,6 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Official Mercado Livre OAuth2 PKCE redirect callback -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data
-                    android:host="ml-oauth"
-                    android:scheme="scanshop" />
-            </intent-filter>
         </activity>
     </application>
 

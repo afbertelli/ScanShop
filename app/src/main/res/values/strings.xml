@@ -17,6 +17,15 @@
     <string name="voice_permission_denied">Permissão de microfone necessária para pesquisa por voz.</string>
     <string name="voice_unavailable">Reconhecimento de voz indisponível neste dispositivo.</string>
     <string name="quick_suggestions_title">Buscas rápidas populares</string>
+    <string name="recent_searches_title">Buscas recentes</string>
+    <string name="recent_searches_clear">Limpar</string>
+    <string name="cd_remove_recent_search">Remover busca recente</string>
+    <string name="cd_autocomplete_fill">Preencher sugestão na busca</string>
+    <string name="best_deal_badge">Melhor preço encontrado</string>
+    <string name="best_deal_savings_vs">Economize %1$s vs %2$s</string>
+    <string name="best_deal_savings_discount">Economize %1$s neste anúncio</string>
+    <string name="best_deal_open_action">Ver oferta</string>
+    <string name="filter_free_shipping">Frete grátis</string>
     <string name="search_hero_title">Compare preços ao vivo nas 3 maiores lojas</string>
     <string name="search_hero_subtitle">Nosso filtro inteligente reconhece marca, modelo e categoria para separar o produto principal de capas, películas e peças avulsas.</string>
     <string name="intent_detected_prefix">Intenção detectada:</string>
@@ -96,9 +105,17 @@
     <string name="about_developer_label">Titularidade e Desenvolvimento</string>
     <string name="about_developer_name">ScanShop Brasil • Equipe Independente</string>
     <string name="about_how_it_works_title">Como funciona</string>
-    <string name="about_how_it_works_body">O ScanShop consulta em tempo real as APIs oficiais do Mercado Livre, Shopee e AliExpress, aplicando inteligência de filtro de intenção para destacar o produto principal e separar acessórios indesejados. Seus favoritos e alertas de preço ficam armazenados localmente no seu aparelho.</string>
-    <string name="about_transparency_title">Transparência e Links de Afiliado</string>
-    <string name="about_transparency_body">Para manter o aplicativo gratuito e sem assinaturas, os links externos abertos para as lojas parceiras utilizam códigos oficiais de afiliado do ScanShop. Isso não gera nenhum custo adicional no valor final da sua compra e garante redirecionamento direto ao anúncio oficial na loja.</string>
-    <string name="about_stores_title">Lojas integradas ao vivo</string>
+    <string name="about_how_it_works_body">O ScanShop compara ofertas em tempo real no Mercado Livre, na Shopee e no AliExpress em uma única tela. Ao tocar em qualquer oferta, você é levado diretamente à página oficial do produto na loja escolhida, sem precisar criar conta no app.</string>
+    <string name="about_stores_guide_title">Sobre as lojas comparadas</string>
+    <string name="about_store_ml_desc">Amplo catálogo nacional em eletrônicos, eletrodomésticos e informática, com entrega rápida e diversas opções com frete grátis.</string>
+    <string name="about_store_shopee_desc">Forte variedade de produtos nacionais e internacionais, ofertas relâmpago frequentes e boa competitividade em casa, áudio e eletrônicos.</string>
+    <string name="about_store_ali_desc">Destaque em tecnologia, hardware de PC, acessórios tech e lançamentos importados com preços competitivos enviados para o Brasil.</string>
+    <string name="about_search_tips_title">Como aproveitar melhor a pesquisa</string>
+    <string name="about_search_tip_smart_title">Busca flexível e por voz</string>
+    <string name="about_search_tip_smart_body">Pesquise por texto ou voz do seu jeito — o app entende variações e abreviações comuns (como \"smartv\", \"airfryer\" ou \"fonebluetooth\") e encontra o produto certo.</string>
+    <string name="about_search_tip_filter_title">Filtro anti-acessórios</string>
+    <string name="about_search_tip_filter_body">Destaca automaticamente o produto principal e evita capas, suportes, controles e peças avulsas. Se quiser procurar acessórios, basta desativar o filtro na barra de resultados.</string>
+    <string name="about_search_tip_sort_title">Ordenação, faixa de preço e alertas</string>
+    <string name="about_search_tip_sort_body">Combine filtros de preço mínimo e máximo, ordene por relevância, mais vendidos ou menor preço e salve favoritos com preço-alvo no seu aparelho para acompanhar quedas.</string>
     <string name="cd_back">Voltar</string>
 </resources>

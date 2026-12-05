@@ -99,7 +99,6 @@ private data class CatalogSearchOutcome(
 class MercadoLivreClient(
     private val httpClient: OkHttpClient,
     private val moshi: Moshi,
-    private val authManager: MercadoLivreAuthManager? = null,
 ) {
     private val tokenMutex = Mutex()
     private var cachedToken: String? = null
@@ -109,15 +108,16 @@ class MercadoLivreClient(
     private val searchAdapter = moshi.adapter(MlSearchResponse::class.java)
     private val itemDetailAdapter = moshi.adapter(MlItemDetail::class.java)
 
+    private val mlAndroidUserAgent =
+        "MercadoLibre-Android/10.350.0 (Android 14; Pixel 8)"
+
+    private val mobileUserAgent =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"
+
     private val desktopUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private suspend fun getAccessTokenOrNull(): String? {
-        // Prefer user OAuth token (Authorization Code + PKCE) when connected — unlocks /sites/MLB/search & buy_box_winner prices!
-        authManager?.getValidUserAccessToken()?.let { userToken ->
-            return userToken
-        }
-
         return tokenMutex.withLock {
             if (!ApiCredentials.hasMercadoLivreCredentials) return@withLock null
             val now = System.currentTimeMillis()
@@ -161,14 +161,8 @@ class MercadoLivreClient(
         pageSize: Int = 40,
     ): StorePageResult = withContext(Dispatchers.IO) {
         try {
-            // Tier 1: Official /sites/MLB/search API (Bearer OAuth token)
-            val (apiStatus, apiResult) = searchViaSitesApi(query, sort, priceRange, page, pageSize)
-            if (apiResult != null) {
-                return@withContext apiResult
-            }
-
-            // Tier 2: Live Mercado Livre Brasil storefront search (fast single request)
-            val (webDiag, storefrontOffers) = searchViaLiveStorefront(query, sort, priceRange, page)
+            // Tier 1: Direct first-party Mercado Livre Brasil live storefront (?skipWebview=true, zero third parties, zero login)
+            val (_, storefrontOffers) = searchViaLiveStorefront(query, sort, priceRange, page)
             if (storefrontOffers.isNotEmpty()) {
                 return@withContext StorePageResult(
                     store = StoreType.MERCADO_LIVRE,
@@ -179,7 +173,13 @@ class MercadoLivreClient(
                 )
             }
 
-            // Tier 3: Official Catalog API /products/search (with domain_discovery & multi-pass) + API/PDP price hydration
+            // Tier 2: Official /sites/MLB/search API fallback
+            val (_, apiResult) = searchViaSitesApi(query, sort, priceRange, page, pageSize)
+            if (apiResult != null) {
+                return@withContext apiResult
+            }
+
+            // Tier 3: Official Catalog API /products/search + live PDP price hydration (never emit unpriced cards)
             val catalogOutcome = searchViaCatalogApi(query, page, pageSize)
             val catalogPriced = catalogOutcome.pricedOffers.filter { offer ->
                 offer.priceBrl > 0.0 &&
@@ -196,15 +196,14 @@ class MercadoLivreClient(
                 )
             }
 
-            // Tier 3b: Always attempt live /p/{MLB...} PDP hydration (even if lista.mercadolivre.com.br hit verify,
-            // PDP pages frequently expose JSON-LD / OpenGraph / meta price tags). Never emit unpriced stubs!
             if (catalogOutcome.stubs.isNotEmpty()) {
-                val hydrated = hydrateCatalogStubsFromWeb(catalogOutcome.stubs.take(18))
-                    .filter { offer ->
-                        offer.priceBrl > 0.0 &&
-                            (priceRange.minBrl == null || offer.priceBrl >= priceRange.minBrl) &&
-                            (priceRange.maxBrl == null || offer.priceBrl <= priceRange.maxBrl)
-                    }
+                val hydrated = hydrateCatalogStubsFromWeb(
+                    stubs = catalogOutcome.stubs.take(14),
+                ).filter { offer ->
+                    offer.priceBrl > 0.0 &&
+                        (priceRange.minBrl == null || offer.priceBrl >= priceRange.minBrl) &&
+                        (priceRange.maxBrl == null || offer.priceBrl <= priceRange.maxBrl)
+                }
                 if (hydrated.isNotEmpty()) {
                     return@withContext StorePageResult(
                         store = StoreType.MERCADO_LIVRE,
@@ -222,9 +221,7 @@ class MercadoLivreClient(
                 page = page,
                 hasNextPage = false,
                 error = if (page == 1) {
-                    StoreError.Network(
-                        "Mercado Livre não retornou preços nesta rede (API:$apiStatus · Cat:${catalogOutcome.statusCode}/${catalogOutcome.stubs.size} · Web:$webDiag).",
-                    )
+                    StoreError.Network("Não foi possível consultar o Mercado Livre agora.")
                 } else {
                     null
                 },
@@ -259,116 +256,82 @@ class MercadoLivreClient(
         try {
             val collected = LinkedHashMap<String, ProductOffer>()
 
-            // Tier 1: Official /sites/MLB/search with discount filter
+            // Tier 1: Direct first-party Mercado Livre Brasil live /ofertas & category storefronts
             if (category == PromoCategory.ALL) {
-                val categoriesToQuery = listOf(
-                    "MLB1051", "MLB1648", "MLB1000", "MLB1574", "MLB263532", "MLB1276",
-                )
-                val perCatLimit = 6
-                val offset = (page - 1).coerceAtLeast(0) * perCatLimit
-
-                for (catId in categoriesToQuery) {
-                    val url = "https://api.mercadolibre.com/sites/MLB/search".toHttpUrl().newBuilder()
-                        .addQueryParameter("category", catId)
-                        .addQueryParameter("discount", "10-100")
-                        .addQueryParameter("limit", perCatLimit.toString())
-                        .addQueryParameter("offset", offset.toString())
-                        .build()
-                        .toString()
-
-                    val (_, resp) = executeSitesSearchRequest(url)
-                    if (resp == null) break
-                    resp.results.mapNotNull { it.toProductOffer() }.forEach { offer ->
-                        collected.putIfAbsent(offer.id, offer)
-                    }
+                fetchFromLiveOffersPage(page).forEach { offer ->
+                    if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
                 }
             } else {
-                val limit = 24
-                val offset = (page - 1).coerceAtLeast(0) * limit
-                val urlBuilder = "https://api.mercadolibre.com/sites/MLB/search".toHttpUrl().newBuilder()
-                    .addQueryParameter("discount", "5-100")
-                    .addQueryParameter("limit", limit.toString())
-                    .addQueryParameter("offset", offset.toString())
-                if (category.mlCategoryId != null) {
-                    urlBuilder.addQueryParameter("category", category.mlCategoryId)
+                val keywords = category.queryKeywords
+                val kw = keywords[(page - 1) % keywords.size]
+                val (_, live) = searchViaLiveStorefront(
+                    query = kw,
+                    sort = SortOption.RELEVANCE,
+                    priceRange = PriceRangeFilter(),
+                    page = ((page - 1) / keywords.size) + 1,
+                )
+                live.forEach { offer ->
+                    if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
+                }
+            }
+
+            // Tier 2: Supplement across category keywords if fewer than 20 diversified deals loaded
+            if (collected.size < 20) {
+                val keywords = category.queryKeywords
+                val queriesForPage = if (category == PromoCategory.ALL) {
+                    keywords
                 } else {
-                    urlBuilder.addQueryParameter("q", category.queryKeywords.firstOrNull() ?: "oferta")
-                }
-                executeSitesSearchRequest(urlBuilder.build().toString())
-                    .second
-                    ?.results
-                    ?.mapNotNull { it.toProductOffer() }
-                    ?.forEach { collected.putIfAbsent(it.id, it) }
-            }
-
-            // Tier 1b: Official /highlights/MLB/category/{id} + batch /items?ids=... & PDP hydration
-            if (collected.size < 20) {
-                val token = getAccessTokenOrNull()
-                if (token != null) {
-                    val highlightCats = if (category == PromoCategory.ALL) {
-                        listOf("MLB1051", "MLB1648", "MLB1000", "MLB1574", "MLB263532", "MLB1276")
-                    } else {
-                        listOfNotNull(category.mlCategoryId)
-                    }
-                    if (highlightCats.isNotEmpty()) {
-                        fetchPricedOffersFromHighlights(highlightCats, page, token)
-                            .forEach { offer ->
-                                if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
-                            }
-                    }
-                }
-            }
-
-            // Tier 2 & 3 Fallback when PolicyAgent blocks /sites/MLB/search:
-            if (collected.size < 20) {
-                if (category == PromoCategory.ALL) {
-                    fetchFromLiveOffersPage(page).forEach { offer ->
-                        if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
-                    }
+                    listOf(keywords[(page - 1) % keywords.size])
                 }
 
-                if (collected.size < 20) {
-                    val keywords = category.queryKeywords
-                    val queriesForPage = if (category == PromoCategory.ALL) {
-                        keywords
-                    } else {
-                        listOf(keywords[(page - 1) % keywords.size])
-                    }
-
-                    coroutineScope {
-                        val batches = queriesForPage.map { kw ->
-                            async {
-                                val (_, live) = searchViaLiveStorefront(
-                                    query = kw,
-                                    sort = SortOption.RELEVANCE,
-                                    priceRange = PriceRangeFilter(),
-                                    page = if (category == PromoCategory.ALL) page else ((page - 1) / keywords.size) + 1,
-                                )
-                                if (live.isNotEmpty()) {
-                                    live.filter { it.priceBrl > 0.0 }.take(8)
+                coroutineScope {
+                    val batches = queriesForPage.map { kw ->
+                        async {
+                            val (_, live) = searchViaLiveStorefront(
+                                query = kw,
+                                sort = SortOption.RELEVANCE,
+                                priceRange = PriceRangeFilter(),
+                                page = if (category == PromoCategory.ALL) page else ((page - 1) / keywords.size) + 1,
+                            )
+                            if (live.isNotEmpty()) {
+                                live.filter { it.priceBrl > 0.0 }.take(8)
+                            } else {
+                                val cat = searchViaCatalogApi(kw, page, 10)
+                                val priced = cat.pricedOffers.filter { it.priceBrl > 0.0 }
+                                if (priced.isNotEmpty()) {
+                                    priced
                                 } else {
-                                    val cat = searchViaCatalogApi(kw, page, 10)
-                                    val priced = cat.pricedOffers.filter { it.priceBrl > 0.0 }
-                                    if (priced.isNotEmpty()) {
-                                        priced
-                                    } else {
-                                        // Always attempt real R$ PDP hydration; never emit unpriced stubs!
-                                        hydrateCatalogStubsFromWeb(cat.stubs.take(8))
-                                            .filter { it.priceBrl > 0.0 }
-                                    }
-                                }
-                            }
-                        }.awaitAll()
-
-                        val maxLen = batches.maxOfOrNull { it.size } ?: 0
-                        for (idx in 0 until maxLen) {
-                            for (batch in batches) {
-                                batch.getOrNull(idx)?.let { offer ->
-                                    if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
+                                    hydrateCatalogStubsFromWeb(cat.stubs.take(8))
+                                        .filter { it.priceBrl > 0.0 }
                                 }
                             }
                         }
+                    }.awaitAll()
+
+                    val maxLen = batches.maxOfOrNull { it.size } ?: 0
+                    for (idx in 0 until maxLen) {
+                        for (batch in batches) {
+                            batch.getOrNull(idx)?.let { offer ->
+                                if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
+                            }
+                        }
                     }
+                }
+            }
+
+            // Tier 3: Official /sites/MLB/search & /highlights API fallback
+            if (collected.size < 20) {
+                val highlightCats = if (category == PromoCategory.ALL) {
+                    listOf("MLB1051", "MLB1648", "MLB1000", "MLB1574", "MLB263532", "MLB1276")
+                } else {
+                    listOfNotNull(category.mlCategoryId)
+                }
+                val token = getAccessTokenOrNull()
+                if (token != null && highlightCats.isNotEmpty()) {
+                    fetchPricedOffersFromHighlights(highlightCats, page, token)
+                        .forEach { offer ->
+                            if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
+                        }
                 }
             }
 
@@ -481,14 +444,32 @@ class MercadoLivreClient(
                 }
             }
 
-            // 3. Live product page JSON-LD / meta price check
-            val pageUrl = if (externalId.startsWith("MLB")) {
-                "https://www.mercadolivre.com.br/p/$externalId"
+            // 3. Direct first-party product page price check (?skipWebview=true) for both listing and catalog IDs
+            val cleanId = externalId.trim().replace("-", "")
+            val candidateUrls = if (cleanId.startsWith("MLB", ignoreCase = true)) {
+                val digits = cleanId.removePrefix("MLB").removePrefix("mlb")
+                if (digits.length >= 9) {
+                    listOf(
+                        "https://produto.mercadolivre.com.br/MLB-$digits?skipWebview=true",
+                        "https://www.mercadolivre.com.br/p/MLB$digits?skipWebview=true",
+                    )
+                } else {
+                    listOf(
+                        "https://www.mercadolivre.com.br/p/MLB$digits?skipWebview=true",
+                        "https://produto.mercadolivre.com.br/MLB-$digits?skipWebview=true",
+                    )
+                }
             } else {
-                "https://produto.mercadolivre.com.br/MLB-$externalId"
+                listOf(
+                    "https://produto.mercadolivre.com.br/MLB-$cleanId?skipWebview=true",
+                    "https://www.mercadolivre.com.br/p/MLB$cleanId?skipWebview=true",
+                )
             }
-            val html = fetchHtml(pageUrl).body ?: return@withContext null
-            extractSingleProductPriceFromHtml(html)
+            for (pageUrl in candidateUrls) {
+                val html = fetchHtml(pageUrl).body ?: continue
+                extractSingleProductPriceFromHtml(html)?.takeIf { it > 0.0 }?.let { return@withContext it }
+            }
+            null
         } catch (_: Exception) {
             null
         }
@@ -786,7 +767,7 @@ class MercadoLivreClient(
 
     private fun fetchCatalogProductFromWeb(prodId: String): ProductOffer? {
         val permalink = "https://www.mercadolivre.com.br/p/$prodId"
-        val html = fetchHtml(permalink).body ?: return null
+        val html = fetchHtml("$permalink?skipWebview=true").body ?: return null
         val parsed = parseStorefrontHtml(html).firstOrNull { it.priceBrl > 0.0 }
         if (parsed != null) return parsed
         val price = extractSingleProductPriceFromHtml(html) ?: return null
@@ -808,7 +789,9 @@ class MercadoLivreClient(
         )
     }
 
-    private suspend fun hydrateCatalogStubsFromWeb(stubs: List<JSONObject>): List<ProductOffer> = coroutineScope {
+    private suspend fun hydrateCatalogStubsFromWeb(
+        stubs: List<JSONObject>,
+    ): List<ProductOffer> = coroutineScope {
         stubs.map { stub ->
             async {
                 val prodId = stub.optString("id").ifBlank { return@async null }
@@ -816,8 +799,8 @@ class MercadoLivreClient(
                 val permalink = stub.optString("permalink").ifBlank {
                     "https://www.mercadolivre.com.br/p/$prodId"
                 }
-                val fetched = fetchHtml(permalink)
-                val html = fetched.body ?: return@async null
+                val fetchUrl = appendSkipWebview(permalink)
+                val html = fetchHtml(fetchUrl).body ?: return@async null
                 val price = extractSingleProductPriceFromHtml(html) ?: return@async null
                 val pictures = stub.optJSONArray("pictures")
                 val imageUrl = (0 until (pictures?.length() ?: 0))
@@ -964,14 +947,14 @@ class MercadoLivreClient(
         )
     }
 
-    private fun searchViaLiveStorefront(
+    private fun buildStorefrontUrl(
         query: String,
         sort: SortOption,
         priceRange: PriceRangeFilter,
         page: Int,
-    ): Pair<String, List<ProductOffer>> {
+    ): String {
         val slug = toMlSlug(query)
-        if (slug.isBlank()) return "0" to emptyList()
+        if (slug.isBlank()) return ""
 
         val offset = ((page - 1).coerceAtLeast(0) * 48) + 1
         val urlBuilder = StringBuilder("https://lista.mercadolivre.com.br/$slug")
@@ -988,8 +971,35 @@ class MercadoLivreClient(
             val max = priceRange.maxBrl?.toLong()?.toString() ?: "0"
             urlBuilder.append("_PriceRange_${min}BRL-${max}BRL")
         }
+        urlBuilder.append("?skipWebview=true")
+        return urlBuilder.toString()
+    }
 
-        val fetched = fetchHtml(urlBuilder.toString())
+    private fun appendSkipWebview(url: String): String {
+        return when {
+            url.contains("skipWebview=", ignoreCase = true) -> url
+            url.contains("?") -> "$url&skipWebview=true"
+            else -> "$url?skipWebview=true"
+        }
+    }
+
+    private fun searchViaLiveStorefront(
+        query: String,
+        sort: SortOption,
+        priceRange: PriceRangeFilter,
+        page: Int,
+    ): Pair<String, List<ProductOffer>> {
+        val url = buildStorefrontUrl(query, sort, priceRange, page)
+        if (url.isBlank()) return "0" to emptyList()
+
+        val fetched = fetchHtml(url, uaMode = 0).let { primary ->
+            val body = primary.body
+            if (body != null && !body.contains("account-verification", ignoreCase = true)) {
+                primary
+            } else {
+                fetchHtml(url, uaMode = 1)
+            }
+        }
         val html = fetched.body ?: return "${fetched.statusCode}" to emptyList()
 
         val isVerificationWall = fetched.finalUrl.contains("account-verification", ignoreCase = true) ||
@@ -1011,23 +1021,27 @@ class MercadoLivreClient(
     }
 
     private fun fetchFromLiveOffersPage(page: Int): List<ProductOffer> {
-        val url = "https://www.mercadolivre.com.br/ofertas?page=$page"
-        val html = fetchHtml(url).body ?: return emptyList()
+        val url = if (page <= 1) {
+            "https://www.mercadolivre.com.br/ofertas"
+        } else {
+            "https://www.mercadolivre.com.br/ofertas?page=$page"
+        }
+        val html = fetchHtml(url, uaMode = 0).body ?: return emptyList()
         return parseStorefrontHtml(html)
     }
 
-    private fun fetchHtml(url: String): MlHttpFetchResult {
+    private fun fetchHtml(url: String, uaMode: Int = 0): MlHttpFetchResult {
+        val ua = when (uaMode) {
+            0 -> mlAndroidUserAgent
+            1 -> mobileUserAgent
+            else -> desktopUserAgent
+        }
         val request = Request.Builder()
             .url(url)
             .get()
-            .header("User-Agent", desktopUserAgent)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+            .header("User-Agent", ua)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7")
-            .header("Upgrade-Insecure-Requests", "1")
-            .header("Sec-Fetch-Dest", "document")
-            .header("Sec-Fetch-Mode", "navigate")
-            .header("Sec-Fetch-Site", "none")
-            .header("Sec-Fetch-User", "?1")
             .build()
 
         return try {

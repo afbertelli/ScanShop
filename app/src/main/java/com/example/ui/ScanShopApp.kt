@@ -56,15 +56,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import android.widget.Toast
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import com.example.AppContainer
 import com.example.R
-import com.example.domain.model.StoreType
-import com.example.ui.components.MlOAuthConnectDialog
 import com.example.ui.screens.about.AboutScreen
 import com.example.ui.screens.favorites.FavoritesScreen
 import com.example.ui.screens.favorites.FavoritesViewModel
@@ -72,7 +65,6 @@ import com.example.ui.screens.promos.PromosScreen
 import com.example.ui.screens.promos.PromosViewModel
 import com.example.ui.screens.search.SearchScreen
 import com.example.ui.screens.search.SearchViewModel
-import kotlinx.coroutines.launch
 
 const val ROUTE_SEARCH = "search"
 const val ROUTE_PROMOS = "promos"
@@ -117,7 +109,10 @@ fun ScanShopApp(
     val context = LocalContext.current
 
     val searchViewModel: SearchViewModel = viewModel(
-        factory = SearchViewModel.factory(container.storeRepository),
+        factory = SearchViewModel.factory(
+            storeRepository = container.storeRepository,
+            recentSearchStore = container.recentSearchStore,
+        ),
     )
     val promosViewModel: PromosViewModel = viewModel(
         factory = PromosViewModel.factory(container.storeRepository),
@@ -132,28 +127,6 @@ fun ScanShopApp(
     val favoriteCount by favoritesViewModel.favoriteCount.collectAsStateWithLifecycle()
     val favoriteIds by favoritesViewModel.favoriteIds.collectAsStateWithLifecycle()
     val favoritesUiState by favoritesViewModel.uiState.collectAsStateWithLifecycle()
-    val mlAuthState by container.mercadoLivreAuthManager.authState.collectAsStateWithLifecycle()
-    val appScope = rememberCoroutineScope()
-    var showMlAuthDialog by remember { mutableStateOf(false) }
-    var wasMlConnected by remember { mutableStateOf(mlAuthState.isConnected) }
-
-    LaunchedEffect(mlAuthState.isConnected) {
-        if (mlAuthState.isConnected && !wasMlConnected) {
-            showMlAuthDialog = false
-            searchViewModel.retryStore(StoreType.MERCADO_LIVRE)
-            promosViewModel.retryStore(StoreType.MERCADO_LIVRE)
-        }
-        wasMlConnected = mlAuthState.isConnected
-    }
-
-    LaunchedEffect(mlAuthState.statusMessage) {
-        mlAuthState.statusMessage?.let { msg ->
-            if (!showMlAuthDialog) {
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                container.mercadoLivreAuthManager.consumeStatusMessage()
-            }
-        }
-    }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_SEARCH
@@ -298,26 +271,31 @@ fun ScanShopApp(
                                 onQueryChanged = searchViewModel::onQueryChanged,
                                 onSubmitSearch = searchViewModel::submitSearch,
                                 onClearSearch = searchViewModel::clearSearch,
+                                onRemoveRecentSearch = searchViewModel::removeRecentSearch,
+                                onClearRecentSearches = searchViewModel::clearRecentSearches,
                                 onSortChanged = searchViewModel::updateSort,
-                                onPriceRangeChanged = searchViewModel::updatePriceRange,
+                                onApplyFilters = searchViewModel::applyFilters,
                                 onToggleSmartFilter = searchViewModel::toggleSmartFilter,
+                                onToggleStoreFilter = searchViewModel::toggleStoreFilter,
+                                onToggleFreeShippingOnly = searchViewModel::toggleFreeShippingOnly,
                                 onRetryStore = searchViewModel::retryStore,
                                 onLoadMoreStore = searchViewModel::loadMore,
                                 onToggleFavorite = favoritesViewModel::toggleFavorite,
-                                onConnectMercadoLivre = { showMlAuthDialog = true },
                             )
                         }
 
                         composable(ROUTE_PROMOS) {
+                            LaunchedEffect(Unit) {
+                                promosViewModel.ensureLoaded()
+                            }
                             PromosScreen(
                                 uiState = promosState,
                                 favoriteIds = favoriteIds,
                                 onSelectCategory = promosViewModel::selectCategory,
-                                onRefreshAll = promosViewModel::refreshAll,
+                                onRefreshAll = { promosViewModel.refreshAll(forceRefresh = true) },
                                 onRetryStore = promosViewModel::retryStore,
                                 onLoadMoreStore = promosViewModel::loadMore,
                                 onToggleFavorite = favoritesViewModel::toggleFavorite,
-                                onConnectMercadoLivre = { showMlAuthDialog = true },
                             )
                         }
 
@@ -336,35 +314,11 @@ fun ScanShopApp(
                         composable(ROUTE_ABOUT) {
                             AboutScreen(
                                 onBack = { navController.popBackStack() },
-                                mlOAuthConnected = mlAuthState.isConnected,
-                                onConnectMercadoLivre = { showMlAuthDialog = true },
                             )
                         }
                     }
                 }
             }
-        }
-
-        if (showMlAuthDialog) {
-            MlOAuthConnectDialog(
-                authState = mlAuthState,
-                onDismiss = {
-                    showMlAuthDialog = false
-                    container.mercadoLivreAuthManager.consumeStatusMessage()
-                },
-                onLaunchBrowserAuth = { redirectUri ->
-                    container.mercadoLivreAuthManager.launchAuthorization(context, redirectUri)
-                },
-                onSubmitManualCode = { input ->
-                    appScope.launch {
-                        container.mercadoLivreAuthManager.exchangeManualCodeOrUrl(input)
-                    }
-                },
-                onDisconnect = {
-                    container.mercadoLivreAuthManager.disconnect()
-                    showMlAuthDialog = false
-                },
-            )
         }
     }
 }

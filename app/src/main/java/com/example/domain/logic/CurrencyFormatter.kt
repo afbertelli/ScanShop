@@ -6,10 +6,18 @@ import java.util.Date
 import java.util.Locale
 
 object CurrencyFormatter {
-    private val ptBrLocale = Locale("pt", "BR")
+    private val ptBrLocale = Locale.forLanguageTag("pt-BR")
+
+    private val brlFormatThreadLocal = object : ThreadLocal<NumberFormat>() {
+        override fun initialValue(): NumberFormat = NumberFormat.getCurrencyInstance(ptBrLocale)
+    }
+
+    private val timestampFormatThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM HH:mm", ptBrLocale)
+    }
 
     fun formatBrl(value: Double): String {
-        val formatter = NumberFormat.getCurrencyInstance(ptBrLocale)
+        val formatter = brlFormatThreadLocal.get() ?: NumberFormat.getCurrencyInstance(ptBrLocale)
         return formatter.format(value)
     }
 
@@ -36,7 +44,7 @@ object CurrencyFormatter {
 
     fun formatTimestamp(epochMs: Long): String {
         if (epochMs <= 0L) return "—"
-        val sdf = SimpleDateFormat("dd/MM HH:mm", ptBrLocale)
+        val sdf = timestampFormatThreadLocal.get() ?: SimpleDateFormat("dd/MM HH:mm", ptBrLocale)
         return sdf.format(Date(epochMs))
     }
 }

@@ -94,11 +94,18 @@ class FavoritesRepository(
         }
 
         val now = System.currentTimeMillis()
+        val semaphore = kotlinx.coroutines.sync.Semaphore(permits = 4)
         val results = allFavorites.map { entity ->
             async {
                 val store = StoreType.entries.firstOrNull { it.id == entity.storeId }
                     ?: StoreType.MERCADO_LIVRE
-                val livePrice = storeRepository.fetchCurrentPrice(store, entity.externalId)
+                val livePrice = semaphore.acquire().let {
+                    try {
+                        storeRepository.fetchCurrentPrice(store, entity.externalId)
+                    } finally {
+                        semaphore.release()
+                    }
+                }
                 val effectivePrice = livePrice ?: entity.currentPriceBrl
                 val target = entity.targetPriceBrl
                 val targetReached = target != null && effectivePrice <= target

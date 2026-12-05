@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.logic.AffiliateLinkBuilder
@@ -60,28 +62,55 @@ fun PromosScreen(
     onRetryStore: (StoreType) -> Unit,
     onLoadMoreStore: (StoreType) -> Unit,
     onToggleFavorite: (ProductOffer) -> Unit,
-    onConnectMercadoLivre: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val orderedStores = remember(uiState.storeFeeds) { uiState.orderedStores }
+    val handleOfferClick = remember(context) {
+        { offer: ProductOffer ->
+            val opened = AffiliateLinkBuilder.openInStore(
+                context = context,
+                store = offer.store,
+                affiliateUrl = offer.affiliateUrl,
+            )
+            if (!opened) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.open_store_error),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    val handleShareOffer = remember(context) {
+        { offer: ProductOffer ->
+            AffiliateLinkBuilder.shareOffer(
+                context = context,
+                title = offer.title,
+                priceBrl = offer.priceBrl,
+                store = offer.store,
+                affiliateUrl = offer.affiliateUrl,
+            )
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Editorial Weekly Deals Hero Banner
+        // Compact Editorial Weekly Deals Hero Banner
         item(key = "promos_hero_banner") {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(22.dp),
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                shape = RoundedCornerShape(18.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(166.dp),
+                        .height(106.dp),
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_promo_banner_1796402468805),
@@ -95,50 +124,58 @@ fun PromosScreen(
                             .background(
                                 Brush.horizontalGradient(
                                     colors = listOf(
-                                        Color(0xE6081A3D),
-                                        Color(0xB30B2E6E),
-                                        Color(0x330B2E6E),
+                                        Color(0xEB081A3D),
+                                        Color(0xC20B2E6E),
+                                        Color(0x550B2E6E),
                                     ),
                                 ),
                             ),
                     )
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.LocalFireDepartment,
                                     contentDescription = null,
                                     tint = Color(0xFF4ADE80),
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = stringResource(R.string.promos_title),
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Text(
                                 text = stringResource(R.string.promos_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.fillMaxWidth(0.75f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
                         FilledTonalButton(
                             onClick = onRefreshAll,
                             enabled = !uiState.isRefreshing,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.2f),
+                                containerColor = Color.White.copy(alpha = 0.22f),
                                 contentColor = Color.White,
                             ),
                             shape = RoundedCornerShape(12.dp),
@@ -146,7 +183,7 @@ fun PromosScreen(
                         ) {
                             if (uiState.isRefreshing) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                     strokeWidth = 2.dp,
                                     color = Color.White,
                                 )
@@ -154,13 +191,13 @@ fun PromosScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
                                     contentDescription = stringResource(R.string.cd_refresh_promos),
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(17.dp),
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (uiState.isRefreshing) "Atualizando…" else "Atualizar ofertas",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = if (uiState.isRefreshing) "Atualizando…" else "Atualizar",
+                                style = MaterialTheme.typography.labelSmall,
                             )
                         }
                     }
@@ -174,14 +211,14 @@ fun PromosScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PromoCategory.entries.forEach { category ->
                     FilterChip(
                         selected = uiState.selectedCategory == category,
                         onClick = { onSelectCategory(category) },
-                        label = { Text(category.label) },
+                        label = { Text(category.label, style = MaterialTheme.typography.labelSmall) },
                         modifier = Modifier.testTag("promo_cat_${category.id}"),
                     )
                 }
@@ -190,40 +227,19 @@ fun PromosScreen(
 
         // Store Carousels (Mercado Livre with 20+ diversified initial offers, Shopee, AliExpress)
         items(
-            items = uiState.orderedStores,
+            items = orderedStores,
             key = { it.store.id },
+            contentType = { "store_carousel" },
         ) { feedState ->
             StoreCarouselSection(
                 feedState = feedState,
                 favoriteIds = favoriteIds,
                 showMatchBadge = false,
-                onOfferClick = { offer ->
-                    val opened = AffiliateLinkBuilder.openInStore(
-                        context = context,
-                        store = offer.store,
-                        affiliateUrl = offer.affiliateUrl,
-                    )
-                    if (!opened) {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.open_store_error),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                },
+                onOfferClick = handleOfferClick,
                 onToggleFavorite = onToggleFavorite,
-                onShareOffer = { offer ->
-                    AffiliateLinkBuilder.shareOffer(
-                        context = context,
-                        title = offer.title,
-                        priceBrl = offer.priceBrl,
-                        store = offer.store,
-                        affiliateUrl = offer.affiliateUrl,
-                    )
-                },
+                onShareOffer = handleShareOffer,
                 onRetry = { onRetryStore(feedState.store) },
                 onLoadMore = { onLoadMoreStore(feedState.store) },
-                onConnectMercadoLivre = onConnectMercadoLivre,
             )
         }
     }
