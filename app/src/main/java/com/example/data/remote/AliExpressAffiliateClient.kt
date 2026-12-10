@@ -10,6 +10,9 @@ import com.example.domain.model.StoreError
 import com.example.domain.model.StorePageResult
 import com.example.domain.model.StoreType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -17,6 +20,8 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.text.Normalizer
+import java.util.Locale
 
 class AliExpressAffiliateClient(
     private val httpClient: OkHttpClient,
@@ -129,28 +134,99 @@ class AliExpressAffiliateClient(
             )
         }
 
-        val params = mutableMapOf(
+        val keywordPool = promoKeywordsFor(category)
+        val batchQueries: List<Pair<String, Int>> = if (category == PromoCategory.ALL) {
+            // Pick 3 distinct product niches per page in parallel so the carousel is rich & varied
+            val start = ((page - 1) * 3) % keywordPool.size
+            val apiPage = ((page - 1) * 3) / keywordPool.size + 1
+            List(3) { offset -> keywordPool[(start + offset) % keywordPool.size] to apiPage }
+        } else if (page == 1 && keywordPool.size >= 2) {
+            listOf(keywordPool[0] to 1, keywordPool[1] to 1)
+        } else {
+            val idx = (page - 1) % keywordPool.size
+            val apiPage = ((page - 1) / keywordPool.size) + 1
+            listOf(keywordPool[idx] to apiPage)
+        }
+
+        val perQuerySize = if (batchQueries.size >= 3) 18 else 26
+        val batches = coroutineScope {
+            batchQueries.map { (kw, apiPage) ->
+                async { fetchCuratedPromoBatch(keyword = kw, apiPage = apiPage, pageSize = perQuerySize) }
+            }.awaitAll()
+        }
+
+        val filteredBatches = batches.map { batch ->
+            val nonAccessories = batch.items.filter { !isPromoCaseOrTrivialAccessory(it.title) }
+            val solidValue = nonAccessories.filter { it.priceBrl >= MIN_PREFERRED_PROMO_PRICE_BRL }
+            if (solidValue.size >= 4) solidValue else nonAccessories
+        }
+
+        // Round-robin interleave so every slot shows a different product type
+        val merged = LinkedHashMap<String, ProductOffer>()
+        val maxLen = filteredBatches.maxOfOrNull { it.size } ?: 0
+        for (idx in 0 until maxLen) {
+            for (batch in filteredBatches) {
+                batch.getOrNull(idx)?.let { offer ->
+                    merged.putIfAbsent(offer.id, offer)
+                }
+            }
+        }
+
+        val items = merged.values.toList()
+        val firstError = batches.firstNotNullOfOrNull { it.error }
+        StorePageResult(
+            store = StoreType.ALIEXPRESS,
+            items = items,
+            page = page,
+            hasNextPage = items.isNotEmpty() && page < 10,
+            error = if (items.isEmpty() && page == 1) firstError ?: StoreError.Empty else null,
+        )
+    }
+
+    private fun fetchCuratedPromoBatch(
+        keyword: String,
+        apiPage: Int,
+        pageSize: Int,
+    ): StorePageResult {
+        val hotParams = mutableMapOf(
             "method" to "aliexpress.affiliate.hotproduct.query",
+            "keywords" to keyword,
             "target_currency" to "BRL",
             "target_language" to "PT",
             "ship_to_country" to "BR",
             "tracking_id" to ApiCredentials.aliExpressTrackingId,
-            "page_no" to page.toString(),
-            "page_size" to "20",
+            "page_no" to apiPage.toString(),
+            "page_size" to pageSize.toString(),
             "sort" to "LAST_VOLUME_DESC",
         )
-
-        if (category != PromoCategory.ALL) {
-            val kw = category.queryKeywords[(page - 1) % category.queryKeywords.size]
-            params["keywords"] = kw
-        }
-
-        executeProductListCall(
-            methodParams = params,
+        val hotResult = executeProductListCall(
+            methodParams = hotParams,
             responseRootKey = "aliexpress_affiliate_hotproduct_query_response",
-            page = page,
+            page = apiPage,
             priceRange = PriceRangeFilter(),
         )
+        val goodHotCount = hotResult.items.count { !isPromoCaseOrTrivialAccessory(it.title) }
+        if (goodHotCount >= 5) return hotResult
+
+        // Fallback to product.query if hotproduct.query returned few non-accessory matches
+        val prodParams = mutableMapOf(
+            "method" to "aliexpress.affiliate.product.query",
+            "keywords" to keyword,
+            "target_currency" to "BRL",
+            "target_language" to "PT",
+            "ship_to_country" to "BR",
+            "tracking_id" to ApiCredentials.aliExpressTrackingId,
+            "page_no" to apiPage.toString(),
+            "page_size" to pageSize.toString(),
+            "sort" to "LAST_VOLUME_DESC",
+        )
+        val prodResult = executeProductListCall(
+            methodParams = prodParams,
+            responseRootKey = "aliexpress_affiliate_product_query_response",
+            page = apiPage,
+            priceRange = PriceRangeFilter(),
+        )
+        return if (prodResult.items.size > hotResult.items.size) prodResult else hotResult
     }
 
     suspend fun fetchCurrentPrice(externalId: String): Double? = withContext(Dispatchers.IO) {
@@ -320,5 +396,114 @@ class AliExpressAffiliateClient(
             soldCount = sold,
             rating = rating,
         )
+    }
+
+    companion object {
+        private const val MIN_PREFERRED_PROMO_PRICE_BRL = 30.0
+
+        private val ACCESSORY_PHRASES = listOf(
+            "phone case", "silicone case", "tpu case", "leather case", "clear case",
+            "shockproof case", "magnetic case", "magsafe case", "bumper case",
+            "back cover", "flip cover", "protective cover", "protective case",
+            "capa de celular", "capa para celular", "capa para iphone", "capa iphone",
+            "capa para samsung", "capa para xiaomi", "capa para redmi", "capa para motorola",
+            "capa silicone", "capa transparente", "capa magnetica", "capa anti impacto",
+            "capa anti-impacto", "capa protetora", "capa tpu", "capinha",
+            "screen protector", "tempered glass", "hydrogel film", "lens protector",
+            "camera lens", "vidro temperado", "pelicula de vidro", "pelicula hidrogel",
+            "pelicula 3d", "protetor de tela", "protetor de lente", "protetor de camera",
+            "watch band", "watch strap", "pulseira para", "pulseira de reposicao",
+            "usb cable", "charging cable", "data cable", "cabo usb", "cabo tipo c",
+            "cabo carregador", "cabo lightning", "phone holder", "suporte para celular",
+            "suporte de celular", "earpads", "ear cushions", "almofada de reposicao",
+            "adesivo", "sticker", "chaveiro", "keychain", "lanyard", "cordao para celular",
+        )
+
+        private val ACCESSORY_WORD_REGEX = Regex(
+            """\b(?:capinhas?|peliculas?|bumper|magsafe\s+case|popsocket|temperado|hidrogel|hydrogel)\b""",
+        )
+
+        private val LEADING_ACCESSORY_REGEX = Regex(
+            """^(?:capa|capinha|case|cover|pelicula|vidro|protetor|pulseira|correia|strap|band|cabo|cable|adesivo|chaveiro|suporte\s+para\s+celular)\b""",
+        )
+
+        private val PHONE_COMPAT_CASE_REGEX = Regex(
+            """\b(?:capa|case|cover|shell|silicone|tpu|bumper)\b.*\b(?:iphone|samsung|galaxy|xiaomi|redmi|poco|motorola|realme|huawei|honor|pixel|oneplus)\b""",
+        )
+
+        private val MAIN_PRODUCT_OVERRIDE_REGEX = Regex(
+            """^(?:smartwatch|relogio|fone|headset|mouse|teclado|projetor|parafusadeira|furadeira|ssd|caixa\s+de\s+som|aspirador|tablet|microfone|camera|power\s+bank|lanterna|multimetro|nivel\s+laser)\b""",
+        )
+
+        internal fun promoKeywordsFor(category: PromoCategory): List<String> = when (category) {
+            PromoCategory.ALL -> listOf(
+                "fone bluetooth",
+                "smartwatch",
+                "mouse gamer",
+                "projetor portatil",
+                "parafusadeira",
+                "caixa de som bluetooth",
+                "teclado mecanico",
+                "ssd nvme",
+                "aspirador portatil",
+            )
+            PromoCategory.ELECTRONICS -> listOf(
+                "smartwatch",
+                "projetor portatil",
+                "power bank",
+                "camera seguranca wifi",
+            )
+            PromoCategory.HOME -> listOf(
+                "aspirador portatil",
+                "umidificador",
+                "luminaria led",
+                "cafeteira portatil",
+            )
+            PromoCategory.COMPUTING -> listOf(
+                "mouse gamer",
+                "teclado mecanico",
+                "ssd nvme",
+                "hub usb c",
+            )
+            PromoCategory.AUDIO -> listOf(
+                "fone bluetooth",
+                "caixa de som bluetooth",
+                "headset gamer",
+                "microfone condensador",
+            )
+            PromoCategory.TOOLS -> listOf(
+                "parafusadeira",
+                "multimetro digital",
+                "nivel laser",
+                "kit chaves precisao",
+            )
+            PromoCategory.SPORTS -> listOf(
+                "relogio esportivo",
+                "lanterna led recarregavel",
+                "bomba pneu portatil",
+                "oculos ciclismo",
+            )
+        }
+
+        internal fun isPromoCaseOrTrivialAccessory(title: String): Boolean {
+            val normalized = Normalizer.normalize(title.lowercase(Locale.forLanguageTag("pt-BR")), Normalizer.Form.NFD)
+                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+                .replace(Regex("[^a-z0-9\\s-]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (normalized.isBlank()) return true
+
+            // Real main devices (e.g. "Smartwatch Amazfit com Pulseira Silicone") are allowed
+            // unless explicitly titled as a case/cover/protector
+            if (LEADING_ACCESSORY_REGEX.containsMatchIn(normalized)) return true
+            if (ACCESSORY_WORD_REGEX.containsMatchIn(normalized)) return true
+            if (PHONE_COMPAT_CASE_REGEX.containsMatchIn(normalized)) return true
+
+            if (MAIN_PRODUCT_OVERRIDE_REGEX.containsMatchIn(normalized)) {
+                return false
+            }
+
+            return ACCESSORY_PHRASES.any { phrase -> normalized.contains(phrase) }
+        }
     }
 }

@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.domain.logic.AffiliateLinkBuilder
@@ -75,8 +76,10 @@ import com.example.domain.logic.CurrencyFormatter
 import com.example.domain.model.ProductOffer
 import com.example.domain.model.SortOption
 import com.example.domain.model.StoreType
+import com.example.ui.components.AutoResizeSingleLineText
 import com.example.ui.components.AutocompleteSuggestionsCard
 import com.example.ui.components.BestDealHighlightCard
+import com.example.ui.components.LocalResponsiveMetrics
 import com.example.ui.components.PriceFilterSheet
 import com.example.ui.components.RecentSearchesSection
 import com.example.ui.components.SearchQuickFilterRow
@@ -104,6 +107,7 @@ fun SearchScreen(
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val metrics = LocalResponsiveMetrics.current
     var showFilterSheet by remember { mutableStateOf(false) }
 
     val orderedStores = remember(
@@ -202,26 +206,33 @@ fun SearchScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing),
     ) {
         // Search Bar Header
         item(key = "search_bar") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                    .padding(horizontal = metrics.screenHorizontalPadding, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 OutlinedTextField(
                     value = uiState.queryInput,
                     onValueChange = onQueryChanged,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = if (metrics.isCompactSmall) 12.5.sp else 13.5.sp,
+                    ),
                     placeholder = {
-                        Text(
+                        AutoResizeSingleLineText(
                             text = stringResource(R.string.search_placeholder),
                             style = MaterialTheme.typography.bodyMedium,
+                            maxFontSize = if (metrics.isCompactSmall) 11.5.sp else 12.5.sp,
+                            minFontSize = 9.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     },
                     singleLine = true,
+                    maxLines = 1,
                     shape = RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -241,6 +252,7 @@ fun SearchScreen(
                                 imageVector = Icons.Outlined.Search,
                                 contentDescription = stringResource(R.string.cd_search_submit),
                                 tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     },
@@ -254,6 +266,7 @@ fun SearchScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Close,
                                         contentDescription = stringResource(R.string.cd_clear_search),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                 }
                             }
@@ -265,6 +278,7 @@ fun SearchScreen(
                                     imageVector = Icons.Outlined.Mic,
                                     contentDescription = stringResource(R.string.cd_voice_search),
                                     tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
@@ -368,7 +382,13 @@ fun SearchScreen(
                                     } else {
                                         stringResource(R.string.filter_price_range)
                                     }
-                                    Text(rangeLabel, style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        text = rangeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 },
                                 modifier = Modifier.testTag("open_price_filter_button"),
                             )
@@ -377,7 +397,15 @@ fun SearchScreen(
                                 FilterChip(
                                     selected = uiState.sortOption == option,
                                     onClick = { onSortChanged(option) },
-                                    label = { Text(option.label, style = MaterialTheme.typography.labelSmall) },
+                                    label = {
+                                        Text(
+                                            text = option.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                     modifier = Modifier.testTag("sort_chip_${option.name.lowercase()}"),
                                 )
                             }
@@ -403,7 +431,7 @@ fun SearchScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = metrics.screenHorizontalPadding),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Column(
@@ -419,34 +447,40 @@ fun SearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    .padding(if (metrics.isCompactSmall) 10.dp else 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(
+                                    if (metrics.isCompactSmall) 10.dp else 12.dp,
+                                ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.img_empty_search_1796402476089),
                                     contentDescription = stringResource(R.string.search_hero_title),
                                     modifier = Modifier
-                                        .size(94.dp)
+                                        .size(metrics.searchHeroImageSize)
                                         .clip(RoundedCornerShape(12.dp)),
                                     contentScale = ContentScale.Crop,
                                 )
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
                                     Text(
                                         text = stringResource(R.string.search_hero_title),
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = if (metrics.isCompactSmall) 13.sp else 14.sp,
+                                            lineHeight = if (metrics.isCompactSmall) 17.sp else 18.sp,
+                                        ),
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = stringResource(R.string.search_hero_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = if (metrics.isCompactSmall) 10.5.sp else 11.2.sp,
+                                            lineHeight = if (metrics.isCompactSmall) 14.sp else 15.sp,
+                                        ),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -492,7 +526,15 @@ fun SearchScreen(
                                                 onQueryChanged(suggestion)
                                                 onSubmitSearch(suggestion)
                                             },
-                                            label = { Text(suggestion, style = MaterialTheme.typography.labelMedium) },
+                                            label = {
+                                                Text(
+                                                    text = suggestion,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
                                             modifier = Modifier.testTag("quick_suggestion_$idx"),
                                         )
                                     }

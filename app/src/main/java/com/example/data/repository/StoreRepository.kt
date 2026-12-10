@@ -399,7 +399,7 @@ class StoreRepository(
 
     companion object {
         private const val SEARCH_CACHE_TTL_MS = 120_000L
-        private const val PROMOS_CACHE_TTL_MS = 120_000L
+        private const val PROMOS_CACHE_TTL_MS = 300_000L
         private const val TRENDS_CACHE_TTL_MS = 300_000L
 
         internal fun rankOffers(items: List<ProductOffer>, sort: SortOption): List<ProductOffer> = when (sort) {

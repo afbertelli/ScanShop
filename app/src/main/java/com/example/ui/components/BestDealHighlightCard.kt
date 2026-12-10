@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -66,6 +67,7 @@ fun BestDealHighlightCard(
 ) {
     val offer = summary.bestOffer
     val storeColors = LocalStoreColors.current
+    val metrics = LocalResponsiveMetrics.current
     val context = LocalContext.current
 
     val imageRequest = remember(offer.imageUrl, context) {
@@ -101,7 +103,7 @@ fun BestDealHighlightCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = metrics.screenHorizontalPadding),
         contentAlignment = Alignment.Center,
     ) {
         Card(
@@ -140,9 +142,10 @@ fun BestDealHighlightCard(
                         Surface(
                             shape = RoundedCornerShape(7.dp),
                             color = storeColors.priceDropSurface,
+                            modifier = Modifier.weight(1f, fill = false),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
@@ -152,13 +155,12 @@ fun BestDealHighlightCard(
                                     tint = storeColors.priceDropAccent,
                                     modifier = Modifier.size(13.dp),
                                 )
-                                Text(
+                                AutoResizeSingleLineText(
                                     text = stringResource(R.string.best_deal_badge),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = storeColors.priceDropAccent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    minFontSize = 9.sp,
                                 )
                             }
                         }
@@ -172,8 +174,9 @@ fun BestDealHighlightCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = storeColors.badgeContent(offer.store),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                                 maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -189,6 +192,8 @@ fun BestDealHighlightCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiary,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                             )
                         }
@@ -203,7 +208,7 @@ fun BestDealHighlightCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(metrics.thumbnailSize)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.White)
                             .padding(4.dp),
@@ -233,12 +238,13 @@ fun BestDealHighlightCard(
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(
+                            AutoResizeSingleLineText(
                                 text = formattedPrice,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
+                                minFontSize = 13.sp,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             if (formattedOriginalPrice != null) {
                                 Text(
@@ -247,6 +253,7 @@ fun BestDealHighlightCard(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textDecoration = TextDecoration.LineThrough,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -319,6 +326,8 @@ fun BestDealHighlightCard(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,

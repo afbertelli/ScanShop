@@ -185,6 +185,9 @@ fun SearchQuickFilterRow(
                         stringResource(R.string.smart_filter_off)
                     },
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             },
             colors = FilterChipDefaults.filterChipColors(
@@ -209,6 +212,9 @@ fun SearchQuickFilterRow(
                 Text(
                     text = stringResource(R.string.filter_free_shipping),
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             },
             colors = FilterChipDefaults.filterChipColors(
@@ -239,6 +245,9 @@ fun SearchQuickFilterRow(
                     Text(
                         text = store.displayName,
                         style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 modifier = Modifier.testTag("filter_store_${store.id}"),
@@ -291,6 +300,8 @@ fun RecentSearchesSection(
                 Text(
                     text = stringResource(R.string.recent_searches_clear),
                     style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -303,7 +314,15 @@ fun RecentSearchesSection(
                 InputChip(
                     selected = false,
                     onClick = { onSelectQuery(query) },
-                    label = { Text(query, style = MaterialTheme.typography.labelMedium) },
+                    label = {
+                        Text(
+                            text = query,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                     trailingIcon = {
                         Box(
                             modifier = Modifier

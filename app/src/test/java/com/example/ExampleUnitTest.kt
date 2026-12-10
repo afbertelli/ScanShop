@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.data.remote.AliExpressAffiliateClient
+import com.example.data.remote.MercadoLivreClient
 import com.example.data.remote.SignatureUtils
 import com.example.data.repository.StoreRepository
 import com.example.domain.logic.AutocompleteSource
@@ -13,6 +15,7 @@ import com.example.domain.model.StoreFeedState
 import com.example.domain.model.StoreType
 import com.example.ui.screens.search.SearchUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -507,5 +510,88 @@ class ExampleUnitTest {
             liveTrends = emptyList(),
         )
         assertTrue(prefixSuggestions.any { it.query.contains("Air Fryer", ignoreCase = true) })
+    }
+
+    @Test
+    fun `mercado livre promo url resolver produces clean direct listing links for all card formats`() {
+        // 1. Sponsored/ad click1 tracker URL -> resolves directly to canonical catalog PDP with wid
+        assertEquals(
+            "https://www.mercadolivre.com.br/p/MLB28912345?wid=MLB5123456789",
+            MercadoLivreClient.resolveMercadoLivreProductUrl(
+                rawUrl = "click1.mercadolivre.com.br/mclics/clicks/external/MLB/count",
+                urlParams = "?e=xyz&pdp_filters=deal%3AMLB779362-1",
+                urlFragments = "#polycard_client=offers&wid=MLB5123456789&sid=offers",
+                itemId = "MLB5123456789",
+                productId = "MLB28912345",
+            ),
+        )
+
+        // 2. Relative slug without scheme or leading slash -> full https://www.mercadolivre.com.br/...
+        assertEquals(
+            "https://www.mercadolivre.com.br/smart-tv-lg-50/p/MLB28912345",
+            MercadoLivreClient.resolveMercadoLivreProductUrl(
+                rawUrl = "smart-tv-lg-50/p/MLB28912345",
+            ),
+        )
+
+        // 3. Polycard URL without scheme + noisy #polycard_client fragment -> clean PDP preserving wid
+        assertEquals(
+            "https://www.mercadolivre.com.br/smart-tv-lg-50/p/MLB28912345?wid=MLB5123456789",
+            MercadoLivreClient.resolveMercadoLivreProductUrl(
+                rawUrl = "www.mercadolivre.com.br/smart-tv-lg-50/p/MLB28912345",
+                urlParams = "?pdp_filters=deal:MLB779362-1&position=3",
+                urlFragments = "#polycard_client=offers&wid=MLB5123456789&sid=offers",
+            ),
+        )
+
+        // 4. App deep link meli:// -> canonical produto.mercadolivre.com.br item URL
+        assertEquals(
+            "https://produto.mercadolivre.com.br/MLB-5123456789",
+            MercadoLivreClient.resolveMercadoLivreProductUrl(
+                rawUrl = "meli://item?id=MLB5123456789",
+                itemId = "MLB5123456789",
+            ),
+        )
+
+        // 5. Relative User-Product /up/MLBU... link -> full https://www.mercadolivre.com.br/up/...
+        assertEquals(
+            "https://www.mercadolivre.com.br/up/MLBU1234567890",
+            MercadoLivreClient.resolveMercadoLivreProductUrl(
+                rawUrl = "/up/MLBU1234567890?tracking_id=abc#polycard_client=offers",
+            ),
+        )
+
+        // 6. Non-product /ofertas hub link rejected if no IDs, or recovered from explicit itemId
+        assertNull(
+            MercadoLivreClient.resolveMercadoLivreProductUrl(
+                rawUrl = "https://www.mercadolivre.com.br/ofertas",
+            ),
+        )
+        assertEquals(
+            "https://produto.mercadolivre.com.br/MLB-5123456789",
+            MercadoLivreClient.resolveMercadoLivreProductUrl(
+                rawUrl = "https://www.mercadolivre.com.br/ofertas",
+                itemId = "MLB5123456789",
+            ),
+        )
+    }
+
+    @Test
+    fun `aliexpress promo filter blocks phone cases screen protectors and cables while keeping real products`() {
+        // Blocked phone cases, screen protectors, watch straps, and cables
+        assertTrue(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Capa Silicone Líquido Para iPhone 15 14 13 Pro Max"))
+        assertTrue(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Shockproof Magnetic Magsafe Clear Case For iPhone 16 Pro"))
+        assertTrue(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Película de Vidro Temperado 9D para Redmi Note 13"))
+        assertTrue(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Protetor de Lente de Câmera para Samsung Galaxy S24"))
+        assertTrue(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Cabo USB Tipo C 100W Carregamento Rápido 1m"))
+        assertTrue(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Pulseira Silicone 22mm para Amazfit Smartwatch"))
+
+        // Allowed real promo products (even if they mention silicone strap or charging case)
+        assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Smartwatch Amazfit Bip 5 GPS AMOLED Pulseira Silicone"))
+        assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Fone de Ouvido Bluetooth Lenovo GM2 Pro TWS Sem Fio"))
+        assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Mouse Gamer Sem Fio Attack Shark X11 22000 DPI"))
+        assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Parafusadeira Elétrica Sem Fio 21V Brushless Maleta"))
+        assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Projetor Portátil 4K HY300 Android 11 WiFi Bluetooth"))
+        assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("SSD NVMe M.2 1TB PCIe 4.0 Leitura 7000MB/s"))
     }
 }

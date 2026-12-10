@@ -50,8 +50,8 @@
     <string name="store_loading">Buscando ofertas ao vivo…</string>
     <string name="store_retry">Tentar novamente</string>
     <string name="store_empty_results">Nenhuma oferta compatível encontrada nesta loja.</string>
-    <string name="store_missing_credentials_title">Credenciais da API pendentes</string>
-    <string name="store_missing_credentials_body">Configure as chaves desta loja no painel Secrets do AI Studio para ativar resultados ao vivo.</string>
+    <string name="store_missing_credentials_title">Loja temporariamente indisponível</string>
+    <string name="store_missing_credentials_body">Esta loja não pôde ser consultada no momento. Tente novamente em instantes.</string>
     <string name="store_error_generic">Não foi possível consultar esta loja agora.</string>
     <string name="store_results_count">%1$d ofertas</string>
     <string name="loading_more">Carregando mais…</string>
@@ -117,5 +117,24 @@
     <string name="about_search_tip_filter_body">Destaca automaticamente o produto principal e evita capas, suportes, controles e peças avulsas. Se quiser procurar acessórios, basta desativar o filtro na barra de resultados.</string>
     <string name="about_search_tip_sort_title">Ordenação, faixa de preço e alertas</string>
     <string name="about_search_tip_sort_body">Combine filtros de preço mínimo e máximo, ordene por relevância, mais vendidos ou menor preço e salve favoritos com preço-alvo no seu aparelho para acompanhar quedas.</string>
+    <string name="about_privacy_title">Privacidade e transparência</string>
+    <string name="about_privacy_body">O ScanShop não exige cadastro nem coleta dados pessoais. Seus favoritos, histórico recente e alertas ficam armazenados apenas no seu aparelho, e o microfone só é usado quando você toca na busca por voz. Os links podem conter identificação de afiliado, sem qualquer custo adicional no preço final exibido pelas lojas.</string>
+    <string name="about_view_terms_button">Reexibir Termos de Uso e Isenção</string>
     <string name="cd_back">Voltar</string>
+
+    <!-- Splash / Terms of Use & Disclaimer -->
+    <string name="terms_screen_title">Termos de Uso e Isenção de Responsabilidade</string>
+    <string name="terms_section_1_title">1. Natureza do aplicativo</string>
+    <string name="terms_section_1_body">O ScanShop é um comparador independente que consulta ofertas em tempo real no Mercado Livre, na Shopee e no AliExpress em uma única tela. O aplicativo não vende produtos, não processa pagamentos e não realiza entregas.</string>
+    <string name="terms_section_2_title">2. Preços, estoque e compras</string>
+    <string name="terms_section_2_body">Os preços, descontos, frete, disponibilidade e condições de pagamento são definidos exclusivamente pelas lojas parceiras e podem mudar a qualquer momento. Ao tocar em uma oferta, você é redirecionado para a página oficial da loja escolhida, que é integralmente responsável pela venda, garantia, entrega e atendimento.</string>
+    <string name="terms_section_3_title">3. Transparência e links de afiliado</string>
+    <string name="terms_section_3_body">O ScanShop é gratuito e pode receber comissão por meio de links de afiliado quando você realiza uma compra nas lojas parceiras, sem nenhum custo adicional no valor final do produto.</string>
+    <string name="terms_section_4_title">4. Privacidade</string>
+    <string name="terms_section_4_body">O aplicativo não exige cadastro nem coleta dados pessoais. Seus favoritos, histórico recente e alertas de preço ficam salvos apenas no seu aparelho, e o microfone só é utilizado quando você aciona a busca por voz.</string>
+    <string name="terms_section_5_title">5. Isenção</string>
+    <string name="terms_section_5_body">O ScanShop Brasil • Equipe Independente não possui vínculo societário com Mercado Livre, Shopee ou AliExpress e não se responsabiliza por divergências de anúncio, alterações de preço após a consulta ou eventuais problemas nas compras feitas nos sites externos.</string>
+    <string name="terms_accept_note">Ao continuar, você declara estar ciente dos Termos de Uso e da Isenção de Responsabilidade.</string>
+    <string name="terms_dont_show_again">Não exibir novamente ao iniciar o app</string>
+    <string name="terms_accept_button">Concordar e continuar</string>
 </resources>

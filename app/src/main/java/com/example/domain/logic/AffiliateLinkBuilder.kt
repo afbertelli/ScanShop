@@ -62,16 +62,25 @@ object AffiliateLinkBuilder {
 
         when (store) {
             StoreType.MERCADO_LIVRE -> {
-                if ("matt_word" !in existingParams) {
-                    builder.appendQueryParameter("matt_word", "ScanShop")
-                }
-                if ("matt_tool" !in existingParams && ApiCredentials.mercadoLivreAppId.isNotBlank() &&
-                    !ApiCredentials.mercadoLivreAppId.startsWith("YOUR_")
-                ) {
-                    builder.appendQueryParameter("matt_tool", ApiCredentials.mercadoLivreAppId)
-                }
-                if ("utm_source" !in existingParams) {
-                    builder.appendQueryParameter("utm_source", "ScanShop")
+                val host = parsed.host?.lowercase().orEmpty()
+                if (!host.startsWith("click1.")) {
+                    val mattWord = ApiCredentials.mercadoLivreMattWord
+                        .takeIf { it.isNotBlank() && !it.startsWith("YOUR_", ignoreCase = true) }
+                        ?: "ScanShop"
+                    val mattTool = ApiCredentials.mercadoLivreMattTool
+                        .takeIf { it.isNotBlank() && !it.startsWith("YOUR_", ignoreCase = true) }
+                        ?: ApiCredentials.mercadoLivreAppId
+                            .takeIf { it.isNotBlank() && !it.startsWith("YOUR_", ignoreCase = true) }
+
+                    if ("matt_word" !in existingParams) {
+                        builder.appendQueryParameter("matt_word", mattWord)
+                    }
+                    if ("matt_tool" !in existingParams && !mattTool.isNullOrBlank()) {
+                        builder.appendQueryParameter("matt_tool", mattTool)
+                    }
+                    if ("utm_source" !in existingParams) {
+                        builder.appendQueryParameter("utm_source", mattWord)
+                    }
                 }
             }
 

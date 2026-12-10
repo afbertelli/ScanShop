@@ -27,9 +27,12 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 @JsonClass(generateAdapter = true)
 data class MlTokenResponse(
@@ -100,6 +103,15 @@ class MercadoLivreClient(
     private val httpClient: OkHttpClient,
     private val moshi: Moshi,
 ) {
+    // Dedicated fast client sharing httpClient's connection pool, cookie jar, and HTTP cache
+    // so slow promo requests never stall the Promos tab for 18s.
+    private val fastPromoHttpClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(7, TimeUnit.SECONDS)
+            .build()
+    }
     private val tokenMutex = Mutex()
     private var cachedToken: String? = null
     private var tokenExpiresAtMs: Long = 0L
@@ -246,8 +258,9 @@ class MercadoLivreClient(
     }
 
     /**
-     * Fetches live diversified weekly promotions across Mercado Livre Brazil categories,
-     * guaranteeing at least 20 varied initial offers in R$ when category is ALL.
+     * Fetches live diversified weekly promotions across Mercado Livre Brazil categories
+     * in a single fast parallel round-trip, only falling back to catalog/highlights APIs
+     * if live storefronts return fewer than 8 offers.
      */
     suspend fun fetchWeeklyPromotions(
         category: PromoCategory,
@@ -256,73 +269,117 @@ class MercadoLivreClient(
         try {
             val collected = LinkedHashMap<String, ProductOffer>()
 
-            // Tier 1: Direct first-party Mercado Livre Brasil live /ofertas & category storefronts
+            // Tier 1: Single fast parallel round-trip (uses 6s/7s fastPromoHttpClient)
             if (category == PromoCategory.ALL) {
-                fetchFromLiveOffersPage(page).forEach { offer ->
-                    if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
+                val allKeywords = category.queryKeywords
+                val kw1 = allKeywords[((page - 1) * 2) % allKeywords.size]
+                val kw2 = allKeywords[((page - 1) * 2 + 1) % allKeywords.size]
+                val storePage = ((page - 1) * 2) / allKeywords.size + 1
+
+                coroutineScope {
+                    val liveOffersDeferred = async { fetchFromLiveOffersPage(page, fastClient = true) }
+                    val catBatch1Deferred = async {
+                        searchViaLiveStorefront(
+                            query = kw1,
+                            sort = SortOption.RELEVANCE,
+                            priceRange = PriceRangeFilter(),
+                            page = storePage,
+                            client = fastPromoHttpClient,
+                            allowFallbackUa = false,
+                        ).second.filter { it.priceBrl > 0.0 }.take(12)
+                    }
+                    val catBatch2Deferred = async {
+                        searchViaLiveStorefront(
+                            query = kw2,
+                            sort = SortOption.RELEVANCE,
+                            priceRange = PriceRangeFilter(),
+                            page = storePage,
+                            client = fastPromoHttpClient,
+                            allowFallbackUa = false,
+                        ).second.filter { it.priceBrl > 0.0 }.take(12)
+                    }
+
+                    // Put genuine /ofertas flash deals first
+                    liveOffersDeferred.await().forEach { offer ->
+                        if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
+                    }
+                    // Interleave diverse category offers so the carousel is rich immediately
+                    val b1 = catBatch1Deferred.await()
+                    val b2 = catBatch2Deferred.await()
+                    val maxLen = maxOf(b1.size, b2.size)
+                    for (idx in 0 until maxLen) {
+                        b1.getOrNull(idx)?.let { collected.putIfAbsent(it.id, it) }
+                        b2.getOrNull(idx)?.let { collected.putIfAbsent(it.id, it) }
+                    }
                 }
             } else {
                 val keywords = category.queryKeywords
-                val kw = keywords[(page - 1) % keywords.size]
-                val (_, live) = searchViaLiveStorefront(
-                    query = kw,
-                    sort = SortOption.RELEVANCE,
-                    priceRange = PriceRangeFilter(),
-                    page = ((page - 1) / keywords.size) + 1,
-                )
-                live.forEach { offer ->
-                    if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
-                }
-            }
+                val primaryIdx = (page - 1) % keywords.size
+                val primaryKw = keywords[primaryIdx]
+                val primaryStorePage = ((page - 1) / keywords.size) + 1
 
-            // Tier 2: Supplement across category keywords if fewer than 20 diversified deals loaded
-            if (collected.size < 20) {
-                val keywords = category.queryKeywords
-                val queriesForPage = if (category == PromoCategory.ALL) {
-                    keywords
-                } else {
-                    listOf(keywords[(page - 1) % keywords.size])
-                }
-
-                coroutineScope {
-                    val batches = queriesForPage.map { kw ->
-                        async {
-                            val (_, live) = searchViaLiveStorefront(
-                                query = kw,
+                if (page == 1 && keywords.size >= 2) {
+                    val secondaryKw = keywords[(primaryIdx + 1) % keywords.size]
+                    coroutineScope {
+                        val b1Deferred = async {
+                            searchViaLiveStorefront(
+                                query = primaryKw,
                                 sort = SortOption.RELEVANCE,
                                 priceRange = PriceRangeFilter(),
-                                page = if (category == PromoCategory.ALL) page else ((page - 1) / keywords.size) + 1,
-                            )
-                            if (live.isNotEmpty()) {
-                                live.filter { it.priceBrl > 0.0 }.take(8)
-                            } else {
-                                val cat = searchViaCatalogApi(kw, page, 10)
-                                val priced = cat.pricedOffers.filter { it.priceBrl > 0.0 }
-                                if (priced.isNotEmpty()) {
-                                    priced
-                                } else {
-                                    hydrateCatalogStubsFromWeb(cat.stubs.take(8))
-                                        .filter { it.priceBrl > 0.0 }
-                                }
-                            }
+                                page = 1,
+                                client = fastPromoHttpClient,
+                                allowFallbackUa = false,
+                            ).second.filter { it.priceBrl > 0.0 }.take(16)
                         }
-                    }.awaitAll()
-
-                    val maxLen = batches.maxOfOrNull { it.size } ?: 0
-                    for (idx in 0 until maxLen) {
-                        for (batch in batches) {
-                            batch.getOrNull(idx)?.let { offer ->
-                                if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
-                            }
+                        val b2Deferred = async {
+                            searchViaLiveStorefront(
+                                query = secondaryKw,
+                                sort = SortOption.RELEVANCE,
+                                priceRange = PriceRangeFilter(),
+                                page = 1,
+                                client = fastPromoHttpClient,
+                                allowFallbackUa = false,
+                            ).second.filter { it.priceBrl > 0.0 }.take(12)
                         }
+                        val b1 = b1Deferred.await()
+                        val b2 = b2Deferred.await()
+                        val maxLen = maxOf(b1.size, b2.size)
+                        for (idx in 0 until maxLen) {
+                            b1.getOrNull(idx)?.let { collected.putIfAbsent(it.id, it) }
+                            b2.getOrNull(idx)?.let { collected.putIfAbsent(it.id, it) }
+                        }
+                    }
+                } else {
+                    searchViaLiveStorefront(
+                        query = primaryKw,
+                        sort = SortOption.RELEVANCE,
+                        priceRange = PriceRangeFilter(),
+                        page = primaryStorePage,
+                        client = fastPromoHttpClient,
+                    ).second.forEach { offer ->
+                        if (offer.priceBrl > 0.0) collected.putIfAbsent(offer.id, offer)
                     }
                 }
             }
 
-            // Tier 3: Official /sites/MLB/search & /highlights API fallback
-            if (collected.size < 20) {
+            // Tier 2 (Only if live storefronts failed/returned < 8 offers): lightweight API fallback
+            if (collected.size < 8) {
+                val fallbackKw = category.queryKeywords[(page - 1) % category.queryKeywords.size]
+                val cat = searchViaCatalogApi(fallbackKw, page, 12)
+                val priced = cat.pricedOffers.filter { it.priceBrl > 0.0 }
+                if (priced.isNotEmpty()) {
+                    priced.forEach { collected.putIfAbsent(it.id, it) }
+                } else if (cat.stubs.isNotEmpty()) {
+                    hydrateCatalogStubsFromWeb(cat.stubs.take(6))
+                        .filter { it.priceBrl > 0.0 }
+                        .forEach { collected.putIfAbsent(it.id, it) }
+                }
+            }
+
+            // Tier 3 (Last resort if still < 6 offers): Official /highlights API fallback
+            if (collected.size < 6) {
                 val highlightCats = if (category == PromoCategory.ALL) {
-                    listOf("MLB1051", "MLB1648", "MLB1000", "MLB1574", "MLB263532", "MLB1276")
+                    listOf("MLB1051", "MLB1648", "MLB1000")
                 } else {
                     listOfNotNull(category.mlCategoryId)
                 }
@@ -768,7 +825,13 @@ class MercadoLivreClient(
     private fun fetchCatalogProductFromWeb(prodId: String): ProductOffer? {
         val permalink = "https://www.mercadolivre.com.br/p/$prodId"
         val html = fetchHtml("$permalink?skipWebview=true").body ?: return null
-        val parsed = parseStorefrontHtml(html).firstOrNull { it.priceBrl > 0.0 }
+        // Only reuse a parsed storefront card if it actually matches this exact prodId
+        // (avoids accidentally returning a "Quem viu também comprou" recommendation card!).
+        val parsed = parseStorefrontHtml(html).firstOrNull { offer ->
+            offer.priceBrl > 0.0 &&
+                (offer.externalId.equals(prodId, ignoreCase = true) ||
+                    offer.rawUrl.contains(prodId, ignoreCase = true))
+        }
         if (parsed != null) return parsed
         val price = extractSingleProductPriceFromHtml(html) ?: return null
         val titleMatch = Regex("""<meta\b[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
@@ -925,9 +988,12 @@ class MercadoLivreClient(
             ?.let { AffiliateLinkBuilder.normalizeHttpsUrl(it) }
             .orEmpty()
 
-        val permalink = obj.optString("permalink").ifBlank {
-            "https://www.mercadolivre.com.br/p/$id"
-        }
+        val rawPermalink = obj.optString("permalink")
+        val permalink = resolveMercadoLivreProductUrl(
+            rawUrl = rawPermalink,
+            itemId = itemId.takeIf { it != id },
+            productId = id,
+        ) ?: "https://www.mercadolivre.com.br/p/$id"
 
         return ProductOffer(
             id = "${StoreType.MERCADO_LIVRE.id}_$itemId",
@@ -988,16 +1054,18 @@ class MercadoLivreClient(
         sort: SortOption,
         priceRange: PriceRangeFilter,
         page: Int,
+        client: OkHttpClient = httpClient,
+        allowFallbackUa: Boolean = true,
     ): Pair<String, List<ProductOffer>> {
         val url = buildStorefrontUrl(query, sort, priceRange, page)
         if (url.isBlank()) return "0" to emptyList()
 
-        val fetched = fetchHtml(url, uaMode = 0).let { primary ->
+        val fetched = fetchHtml(url, uaMode = 0, client = client).let { primary ->
             val body = primary.body
-            if (body != null && !body.contains("account-verification", ignoreCase = true)) {
+            if (!allowFallbackUa || (body != null && !body.contains("account-verification", ignoreCase = true))) {
                 primary
             } else {
-                fetchHtml(url, uaMode = 1)
+                fetchHtml(url, uaMode = 1, client = client)
             }
         }
         val html = fetched.body ?: return "${fetched.statusCode}" to emptyList()
@@ -1020,17 +1088,34 @@ class MercadoLivreClient(
         return diag to parsed
     }
 
-    private fun fetchFromLiveOffersPage(page: Int): List<ProductOffer> {
+    private fun fetchFromLiveOffersPage(
+        page: Int,
+        fastClient: Boolean = false,
+    ): List<ProductOffer> {
+        val client = if (fastClient) fastPromoHttpClient else httpClient
         val url = if (page <= 1) {
-            "https://www.mercadolivre.com.br/ofertas"
+            "https://www.mercadolivre.com.br/ofertas?skipWebview=true"
         } else {
-            "https://www.mercadolivre.com.br/ofertas?page=$page"
+            "https://www.mercadolivre.com.br/ofertas?page=$page&skipWebview=true"
         }
-        val html = fetchHtml(url, uaMode = 0).body ?: return emptyList()
-        return parseStorefrontHtml(html)
+        val primaryHtml = fetchHtml(url, uaMode = 0, client = client).body
+        val primaryOffers = if (primaryHtml != null && !primaryHtml.contains("account-verification", ignoreCase = true)) {
+            parseStorefrontHtml(primaryHtml)
+        } else {
+            emptyList()
+        }
+        if (primaryOffers.size >= 6 || fastClient) return primaryOffers
+
+        val fallbackHtml = fetchHtml(url, uaMode = 1, client = client).body ?: return primaryOffers
+        val fallbackOffers = parseStorefrontHtml(fallbackHtml)
+        return if (fallbackOffers.size > primaryOffers.size) fallbackOffers else primaryOffers
     }
 
-    private fun fetchHtml(url: String, uaMode: Int = 0): MlHttpFetchResult {
+    private fun fetchHtml(
+        url: String,
+        uaMode: Int = 0,
+        client: OkHttpClient = httpClient,
+    ): MlHttpFetchResult {
         val ua = when (uaMode) {
             0 -> mlAndroidUserAgent
             1 -> mobileUserAgent
@@ -1045,7 +1130,7 @@ class MercadoLivreClient(
             .build()
 
         return try {
-            httpClient.newCall(request).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 val finalUrl = response.request.url.toString()
                 val body = if (response.isSuccessful) response.body?.string() else null
                 MlHttpFetchResult(response.code, finalUrl, body)
@@ -1176,12 +1261,17 @@ class MercadoLivreClient(
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
         )
 
+        val explicitProdIdRegex = Regex("""(?:/p/|(?:product_id|productId|catalog_product_id)(?:=|%3D|["']\s*:\s*["']))(MLB\d{6,14})""", RegexOption.IGNORE_CASE)
+        val explicitUpIdRegex = Regex("""(?:/up/|(?:user_product_id|userProductId)(?:=|%3D|["']\s*:\s*["']))(MLBU\d{6,14})""", RegexOption.IGNORE_CASE)
+        val explicitItemIdRegex = Regex("""(?:/(MLB-\d{8,14})|(?:wid|item_id|itemId|data-id|data-item-id)(?:=|%3D|["']\s*:\s*["']|=["'])(MLB\d{8,14}))""", RegexOption.IGNORE_CASE)
+
         for (chunk in cardChunks) {
             if (out.size >= 40) break
             val capped = if (chunk.length > 18_000) chunk.substring(0, 18_000) else chunk
 
             var bestTitle = ""
-            var bestUrl = ""
+            var bestDirectUrl = ""
+            var fallbackCandidateUrl = ""
 
             for (aMatch in anchorRegex.findAll(capped)) {
                 val attrs = aMatch.groupValues[1]
@@ -1197,13 +1287,23 @@ class MercadoLivreClient(
                 if (isTitleAnchor) {
                     val cleaned = stripHtmlTags(inner).trim()
                     if (cleaned.length >= 4 && bestTitle.isEmpty()) bestTitle = cleaned
-                    if (href.contains("mercadolivre.com.br") && bestUrl.isEmpty()) bestUrl = href
-                } else if (bestUrl.isEmpty() && href.contains("mercadolivre.com.br") &&
-                    (href.contains("/MLB") || href.contains("/p/MLB") || href.contains("click1.mercadolivre"))
-                ) {
-                    bestUrl = href
-                    val cleaned = stripHtmlTags(inner).trim()
-                    if (cleaned.length >= 8 && bestTitle.isEmpty()) bestTitle = cleaned
+                }
+
+                if (href.isNotBlank()) {
+                    val resolved = resolveMercadoLivreProductUrl(rawUrl = href)
+                    if (resolved != null) {
+                        if (bestDirectUrl.isEmpty() || isTitleAnchor) {
+                            bestDirectUrl = resolved
+                        }
+                        if (bestTitle.isEmpty()) {
+                            val cleaned = stripHtmlTags(inner).trim()
+                            if (cleaned.length >= 8) bestTitle = cleaned
+                        }
+                    } else if (fallbackCandidateUrl.isEmpty() &&
+                        (isTitleAnchor || href.contains("click1.mercadolivre", ignoreCase = true))
+                    ) {
+                        fallbackCandidateUrl = href
+                    }
                 }
             }
 
@@ -1213,7 +1313,24 @@ class MercadoLivreClient(
                 if (cleaned.length >= 4) bestTitle = cleaned
             }
 
-            if (bestTitle.length < 4 || bestUrl.isBlank()) continue
+            val chunkProductId = explicitProdIdRegex.find(capped)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)
+            val chunkUpId = explicitUpIdRegex.find(capped)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)
+            val chunkItemMatch = explicitItemIdRegex.find(capped)
+            val chunkItemId = (chunkItemMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: chunkItemMatch?.groupValues?.getOrNull(2)?.takeIf { it.isNotBlank() })
+                ?.replace("-", "")
+                ?.uppercase(Locale.US)
+                ?: chunkUpId
+
+            val finalUrl = bestDirectUrl.ifBlank {
+                resolveMercadoLivreProductUrl(
+                    rawUrl = fallbackCandidateUrl,
+                    itemId = chunkItemId,
+                    productId = chunkProductId,
+                ).orEmpty()
+            }
+
+            if (bestTitle.length < 4 || finalUrl.isBlank()) continue
 
             val prevPrice = prevPriceRegex.find(capped)?.groupValues?.getOrNull(1)
                 ?.let { parseFractionAndCents(it, null) }
@@ -1230,8 +1347,11 @@ class MercadoLivreClient(
             val freeShipping = capped.contains("Frete grátis", ignoreCase = true) ||
                 capped.contains("Envio grátis", ignoreCase = true)
 
-            val idMatch = Regex("MLB[-]?(\\d+)").find(bestUrl)
-            val extId = idMatch?.value?.replace("-", "") ?: bestUrl.hashCode().toString()
+            val idMatch = Regex("(MLBU\\d+|MLB-?\\d+)").find(finalUrl)
+            val extId = idMatch?.value?.replace("-", "")
+                ?: chunkItemId
+                ?: chunkProductId
+                ?: finalUrl.hashCode().toString()
 
             val offer = ProductOffer(
                 id = "${StoreType.MERCADO_LIVRE.id}_$extId",
@@ -1241,8 +1361,8 @@ class MercadoLivreClient(
                 priceBrl = priceBrl,
                 originalPriceBrl = prevPrice?.takeIf { it > priceBrl },
                 imageUrl = AffiliateLinkBuilder.normalizeHttpsUrl(imageUrl),
-                rawUrl = bestUrl,
-                affiliateUrl = AffiliateLinkBuilder.buildAffiliateUrl(StoreType.MERCADO_LIVRE, bestUrl),
+                rawUrl = finalUrl,
+                affiliateUrl = AffiliateLinkBuilder.buildAffiliateUrl(StoreType.MERCADO_LIVRE, finalUrl),
                 freeShipping = freeShipping,
             )
             out.putIfAbsent(offer.id, offer)
@@ -1294,9 +1414,14 @@ class MercadoLivreClient(
                 if (node.has("id") && node.has("title") && node.has("price") && node.has("permalink")) {
                     val price = node.optDouble("price", -1.0)
                     val id = node.optString("id")
+                    val productId = node.optString("catalog_product_id").ifBlank { node.optString("product_id") }
                     val title = node.optString("title")
-                    val permalink = node.optString("permalink")
-                    if (price > 0.0 && id.isNotBlank() && title.isNotBlank() && permalink.contains("mercadolivre")) {
+                    val resolvedPermalink = resolveMercadoLivreProductUrl(
+                        rawUrl = node.optString("permalink"),
+                        itemId = id,
+                        productId = productId,
+                    )
+                    if (price > 0.0 && id.isNotBlank() && title.isNotBlank() && resolvedPermalink != null) {
                         val orig = node.optDouble("original_price", -1.0).takeIf { it > price }
                         val thumb = node.optString("thumbnail").ifBlank { node.optString("picture") }
                             .replace("http://", "https://")
@@ -1310,8 +1435,8 @@ class MercadoLivreClient(
                             priceBrl = price,
                             originalPriceBrl = orig,
                             imageUrl = thumb,
-                            rawUrl = permalink,
-                            affiliateUrl = AffiliateLinkBuilder.buildAffiliateUrl(StoreType.MERCADO_LIVRE, permalink),
+                            rawUrl = resolvedPermalink,
+                            affiliateUrl = AffiliateLinkBuilder.buildAffiliateUrl(StoreType.MERCADO_LIVRE, resolvedPermalink),
                             freeShipping = freeShip,
                         )
                         out.putIfAbsent(offer.id, offer)
@@ -1339,16 +1464,20 @@ class MercadoLivreClient(
     private fun parsePolycardObject(polycard: JSONObject?): ProductOffer? {
         if (polycard == null) return null
         val metadata = polycard.optJSONObject("metadata") ?: return null
-        val id = metadata.optString("id").ifBlank { metadata.optString("product_id") }
+        val metaId = metadata.optString("id").trim()
+        val metaProductId = metadata.optString("product_id").trim()
+            .ifBlank { metadata.optString("catalog_product_id").trim() }
+        val metaUserProductId = metadata.optString("user_product_id").trim()
+        val id = metaId.ifBlank { metaProductId.ifBlank { metaUserProductId } }
         if (id.isBlank()) return null
 
-        val rawUrlPath = metadata.optString("url").ifBlank { return null }
-        val fullUrl = when {
-            rawUrlPath.startsWith("http") -> rawUrlPath
-            rawUrlPath.startsWith("//") -> "https:$rawUrlPath"
-            rawUrlPath.startsWith("/") -> "https://www.mercadolivre.com.br$rawUrlPath"
-            else -> "https://$rawUrlPath"
-        }
+        val fullUrl = resolveMercadoLivreProductUrl(
+            rawUrl = metadata.optString("url"),
+            urlParams = metadata.optString("url_params"),
+            urlFragments = metadata.optString("url_fragments"),
+            itemId = metaId.ifBlank { metaUserProductId },
+            productId = metaProductId,
+        ) ?: return null
 
         val components = polycard.optJSONArray("components") ?: return null
         var title: String? = null
@@ -1435,15 +1564,22 @@ class MercadoLivreClient(
             .takeIf { it > 0.0 }
             ?: offers.optString("price").toDoubleOrNull()?.takeIf { it > 0.0 }
             ?: return null
-        val url = offers.optString("url").ifBlank { obj.optString("url") }.ifBlank { return null }
+        val rawUrl = offers.optString("url").ifBlank { obj.optString("url") }
+        val sku = obj.optString("sku").trim()
+        val url = resolveMercadoLivreProductUrl(
+            rawUrl = rawUrl,
+            itemId = sku.takeIf { it.startsWith("MLB", ignoreCase = true) },
+        ) ?: return null
         val image = when (val img = obj.opt("image")) {
             is String -> img
             is JSONArray -> img.optString(0)
             null -> ""
             else -> ""
         }
-        val idMatch = Regex("MLB[-]?(\\d+)").find(url)
-        val extId = idMatch?.value?.replace("-", "") ?: url.hashCode().toString()
+        val idMatch = Regex("(MLBU\\d+|MLB-?\\d+)").find(url)
+        val extId = idMatch?.value?.replace("-", "")
+            ?: sku.takeIf { it.isNotBlank() }
+            ?: url.hashCode().toString()
 
         return ProductOffer(
             id = "${StoreType.MERCADO_LIVRE.id}_$extId",
@@ -1582,7 +1718,10 @@ class MercadoLivreClient(
 
     private fun MlSearchItem.toProductOffer(): ProductOffer? {
         val currentPrice = price?.takeIf { it > 0.0 } ?: return null
-        val link = permalink?.takeIf { it.isNotBlank() } ?: return null
+        val link = resolveMercadoLivreProductUrl(
+            rawUrl = permalink,
+            itemId = id,
+        ) ?: return null
         val highResImage = thumbnail
             ?.replace("http://", "https://")
             ?.replace("-I.jpg", "-O.jpg")
@@ -1605,5 +1744,225 @@ class MercadoLivreClient(
             freeShipping = shipping?.freeShipping == true,
             soldCount = soldQuantity,
         )
+    }
+
+    companion object {
+        private val ML_HOST_PREFIXES = listOf(
+            "www.mercadolivre.com.br/",
+            "mercadolivre.com.br/",
+            "produto.mercadolivre.com.br/",
+            "articulo.mercadolibre.com.br/",
+            "www.mercadolibre.com.br/",
+            "mercadolibre.com.br/",
+            "meli.la/",
+            "click1.mercadolivre.com.br/",
+        )
+
+        private val NON_PRODUCT_PATH_PREFIXES = listOf(
+            "/ofertas",
+            "/promocoes",
+            "/gz",
+            "/jm",
+            "/c",
+            "/s",
+            "/navigation",
+            "/account-verification",
+            "/mclics",
+        )
+
+        private val WID_REGEX = Regex(
+            """(?:^|[?&#])(?:wid|item_id)(?:=|%3D)(MLB\d{8,14})""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val DIRECT_P_ID_REGEX = Regex("""/p/(MLB\d{5,14})(?:/|$)""", RegexOption.IGNORE_CASE)
+        private val DIRECT_UP_ID_REGEX = Regex("""/up/(MLBU\d{6,14})(?:/|$)""", RegexOption.IGNORE_CASE)
+        private val DIRECT_ITEM_PATH_REGEX = Regex("""/MLB-?(\d{8,14})(?:[-/_]|$)""", RegexOption.IGNORE_CASE)
+        private val REDIRECT_PARAM_REGEX = Regex("""(?:^|[?&])(?:url|redirect|target|go)=([^&#]+)""", RegexOption.IGNORE_CASE)
+        private val CLEAN_PROD_ID_REGEX = Regex("""^MLB\d{5,14}$""")
+        private val CLEAN_ITEM_ID_REGEX = Regex("""^MLB\d{9,14}$""")
+        private val CLEAN_UP_ID_REGEX = Regex("""^MLBU\d{6,14}$""")
+
+        /**
+         * Resolves any Mercado Livre storefront/polycard/JSON-LD link into a clean, direct
+         * product listing URL (`https://www.mercadolivre.com.br/p/...`, `/up/MLBU...`, or
+         * `https://produto.mercadolivre.com.br/MLB-...`).
+         *
+         * Rejects ad-click trackers (`click1.mercadolivre.com.br`), hub pages (`/ofertas`, `/c/`),
+         * `meli://` deep links, and relative slugs without falling back to the homepage.
+         */
+        internal fun resolveMercadoLivreProductUrl(
+            rawUrl: String?,
+            urlParams: String? = null,
+            urlFragments: String? = null,
+            itemId: String? = null,
+            productId: String? = null,
+        ): String? {
+            val cleanedRaw = rawUrl
+                ?.trim()
+                ?.replace("\\/", "/")
+                ?.replace("&amp;", "&")
+                .orEmpty()
+            val cleanedParams = urlParams
+                ?.trim()
+                ?.replace("\\/", "/")
+                ?.replace("&amp;", "&")
+                .orEmpty()
+            val cleanedFragments = urlFragments
+                ?.trim()
+                ?.replace("\\/", "/")
+                ?.replace("&amp;", "&")
+                .orEmpty()
+
+            val extractedWid = extractWid(cleanedRaw)
+                ?: extractWid(cleanedParams)
+                ?: extractWid(cleanedFragments)
+            val cleanProductId = normalizeMlId(productId)
+            val cleanItemId = normalizeMlId(itemId) ?: extractedWid
+
+            var candidateRaw = cleanedRaw
+            if (candidateRaw.contains("click1.mercadolivre", ignoreCase = true)) {
+                val embedded = extractEmbeddedMlUrl(candidateRaw) ?: extractEmbeddedMlUrl(cleanedParams)
+                if (!embedded.isNullOrBlank()) {
+                    candidateRaw = embedded
+                }
+            }
+
+            val normalizedCandidate = normalizeCandidateUrl(candidateRaw)
+            if (normalizedCandidate != null) {
+                val directPdp = canonicalizeDirectPdp(
+                    candidateUrl = normalizedCandidate,
+                    widHint = extractedWid ?: cleanItemId,
+                )
+                if (directPdp != null) return directPdp
+            }
+
+            val fallbackProdId = cleanProductId?.takeIf { CLEAN_PROD_ID_REGEX.matches(it) }
+            val fallbackItemId = cleanItemId
+
+            return when {
+                fallbackProdId != null -> {
+                    val wid = fallbackItemId?.takeIf {
+                        CLEAN_ITEM_ID_REGEX.matches(it) && !it.equals(fallbackProdId, ignoreCase = true)
+                    }
+                    if (wid != null) {
+                        "https://www.mercadolivre.com.br/p/$fallbackProdId?wid=$wid"
+                    } else {
+                        "https://www.mercadolivre.com.br/p/$fallbackProdId"
+                    }
+                }
+                fallbackItemId != null && CLEAN_UP_ID_REGEX.matches(fallbackItemId) -> {
+                    "https://www.mercadolivre.com.br/up/$fallbackItemId"
+                }
+                fallbackItemId != null && CLEAN_ITEM_ID_REGEX.matches(fallbackItemId) -> {
+                    "https://produto.mercadolivre.com.br/${fallbackItemId.replaceFirst("MLB", "MLB-")}"
+                }
+                fallbackItemId != null && CLEAN_PROD_ID_REGEX.matches(fallbackItemId) -> {
+                    "https://www.mercadolivre.com.br/p/$fallbackItemId"
+                }
+                else -> null
+            }
+        }
+
+        private fun normalizeMlId(raw: String?): String? {
+            val cleaned = raw
+                ?.trim()
+                ?.replace("-", "")
+                ?.uppercase(Locale.US)
+                .orEmpty()
+            return cleaned.takeIf {
+                CLEAN_UP_ID_REGEX.matches(it) || CLEAN_PROD_ID_REGEX.matches(it)
+            }
+        }
+
+        private fun extractWid(source: String): String? {
+            if (source.isBlank()) return null
+            return WID_REGEX.find(source)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)
+        }
+
+        private fun extractEmbeddedMlUrl(source: String): String? {
+            if (source.isBlank()) return null
+            val match = REDIRECT_PARAM_REGEX.find(source) ?: return null
+            val encoded = match.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+            val decoded = runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull() ?: return null
+            return decoded.takeIf {
+                it.contains("mercadolivre.com.br", ignoreCase = true) ||
+                    it.contains("mercadolibre.com.br", ignoreCase = true)
+            }
+        }
+
+        private fun normalizeCandidateUrl(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return null
+            val lower = trimmed.lowercase(Locale.US)
+            if (lower.startsWith("meli://") ||
+                lower.startsWith("javascript:") ||
+                lower.startsWith("mailto:") ||
+                lower.startsWith("#")
+            ) {
+                return null
+            }
+            return when {
+                lower.startsWith("https://") -> trimmed
+                lower.startsWith("http://") -> "https://" + trimmed.substring(7)
+                trimmed.startsWith("//") -> "https:$trimmed"
+                trimmed.startsWith("/") -> "https://www.mercadolivre.com.br$trimmed"
+                ML_HOST_PREFIXES.any { lower.startsWith(it) } -> "https://$trimmed"
+                lower.contains("/p/mlb") || lower.contains("/up/mlbu") -> "https://www.mercadolivre.com.br/$trimmed"
+                trimmed.startsWith("MLB-", ignoreCase = true) -> "https://produto.mercadolivre.com.br/$trimmed"
+                else -> null
+            }
+        }
+
+        private fun canonicalizeDirectPdp(candidateUrl: String, widHint: String?): String? {
+            val withoutFragment = candidateUrl.substringBefore('#')
+            val basePart = withoutFragment.substringBefore('?').replace(" ", "%20")
+            val uri = runCatching { URI(basePart) }.getOrNull() ?: return null
+            val host = uri.host?.lowercase(Locale.US)?.takeIf { it.isNotBlank() } ?: return null
+
+            val isMercadoLivreHost = host == "mercadolivre.com.br" ||
+                host.endsWith(".mercadolivre.com.br") ||
+                host == "mercadolibre.com.br" ||
+                host.endsWith(".mercadolibre.com.br") ||
+                host == "meli.la"
+            if (!isMercadoLivreHost) return null
+
+            if (host.startsWith("click1.") ||
+                host.startsWith("lista.") ||
+                host.startsWith("listado.") ||
+                host.startsWith("myaccount.")
+            ) {
+                return null
+            }
+
+            val rawPath = uri.rawPath.orEmpty().trimEnd('/')
+            if (rawPath.isBlank()) return null
+            val lowerPath = rawPath.lowercase(Locale.US)
+            if (NON_PRODUCT_PATH_PREFIXES.any { lowerPath == it || lowerPath.startsWith("$it/") }) {
+                return null
+            }
+
+            val pMatch = DIRECT_P_ID_REGEX.find(rawPath)
+            val upMatch = DIRECT_UP_ID_REGEX.find(rawPath)
+            val itemPathMatch = DIRECT_ITEM_PATH_REGEX.find(rawPath)
+            val isProdutoHostPdp = (host.startsWith("produto.") || host.startsWith("articulo.")) &&
+                rawPath.contains("MLB", ignoreCase = true)
+            val isMeliShortLink = host == "meli.la" && rawPath.length > 2
+
+            if (pMatch == null && upMatch == null && itemPathMatch == null && !isProdutoHostPdp && !isMeliShortLink) {
+                return null
+            }
+
+            val cleanBase = "https://$host$rawPath"
+            val pageCatalogId = pMatch?.groupValues?.getOrNull(1)?.uppercase(Locale.US)
+            val cleanWid = widHint?.takeIf { CLEAN_ITEM_ID_REGEX.matches(it) }
+            return if ((pMatch != null || upMatch != null) &&
+                cleanWid != null &&
+                !cleanWid.equals(pageCatalogId, ignoreCase = true)
+            ) {
+                "$cleanBase?wid=$cleanWid"
+            } else {
+                cleanBase
+            }
+        }
     }
 }

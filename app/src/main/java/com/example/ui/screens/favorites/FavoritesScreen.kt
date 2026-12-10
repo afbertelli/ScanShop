@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -34,7 +36,6 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.TrendingDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -68,12 +69,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.domain.logic.AffiliateLinkBuilder
 import com.example.domain.logic.CurrencyFormatter
 import com.example.domain.model.FavoriteOffer
+import com.example.ui.components.AutoResizeSingleLineText
+import com.example.ui.components.LocalResponsiveMetrics
 import com.example.ui.theme.LocalStoreColors
 import com.example.worker.PriceDropNotifier
 
@@ -89,6 +93,7 @@ fun FavoritesScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val metrics = LocalResponsiveMetrics.current
     var editingTargetFor by remember { mutableStateOf<FavoriteOffer?>(null) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var notificationsGranted by remember {
@@ -154,7 +159,7 @@ fun FavoritesScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = metrics.screenHorizontalPadding, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Action Bar: Check Prices Now + Clear All
@@ -167,46 +172,60 @@ fun FavoritesScreen(
                 FilledTonalButton(
                     onClick = onCheckPricesNow,
                     enabled = !uiState.isCheckingPrices,
+                    contentPadding = PaddingValues(
+                        horizontal = if (metrics.isCompactSmall) 10.dp else 14.dp,
+                        vertical = 8.dp,
+                    ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("favorites_refresh_prices_button"),
                 ) {
                     if (uiState.isCheckingPrices) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(17.dp),
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
+                    Spacer(modifier = Modifier.width(5.dp))
+                    AutoResizeSingleLineText(
                         text = if (uiState.isCheckingPrices) {
                             "Verificando…"
                         } else {
                             stringResource(R.string.favorites_refresh_prices)
                         },
+                        style = MaterialTheme.typography.labelLarge,
+                        minFontSize = 10.sp,
                     )
                 }
 
                 OutlinedButton(
                     onClick = { showClearConfirmDialog = true },
+                    contentPadding = PaddingValues(
+                        horizontal = if (metrics.isCompactSmall) 10.dp else 14.dp,
+                        vertical = 8.dp,
+                    ),
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("favorites_clear_all_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DeleteSweep,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.favorites_clear_all))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    AutoResizeSingleLineText(
+                        text = stringResource(R.string.favorites_clear_all),
+                        style = MaterialTheme.typography.labelLarge,
+                        minFontSize = 10.sp,
+                    )
                 }
             }
         }
@@ -339,6 +358,7 @@ private fun FavoriteItemCard(
     onDelete: () -> Unit,
 ) {
     val storeColors = LocalStoreColors.current
+    val metrics = LocalResponsiveMetrics.current
     val reached = favorite.isTargetReached || favorite.priceDropped
 
     Card(
@@ -378,7 +398,7 @@ private fun FavoriteItemCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(metrics.thumbnailSize)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.White),
                 ) {
@@ -432,7 +452,7 @@ private fun FavoriteItemCard(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.TrendingDown,
+                                        imageVector = Icons.AutoMirrored.Rounded.TrendingDown,
                                         contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(12.dp),
@@ -443,6 +463,8 @@ private fun FavoriteItemCard(
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
                                         maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -461,7 +483,7 @@ private fun FavoriteItemCard(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
+                        AutoResizeSingleLineText(
                             text = if (favorite.currentPriceBrl > 0.0) {
                                 CurrencyFormatter.formatBrl(favorite.currentPriceBrl)
                             } else {
@@ -470,13 +492,15 @@ private fun FavoriteItemCard(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (reached) storeColors.priceDropAccent else MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
+                            minFontSize = 13.sp,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         Text(
                             text = CurrencyFormatter.formatTimestamp(favorite.lastCheckedAt),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -493,7 +517,8 @@ private fun FavoriteItemCard(
                     onClick = onEditTargetPrice,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .height(48.dp)
+                        .weight(1f, fill = false)
+                        .heightIn(min = 48.dp)
                         .testTag("set_target_price_btn_${favorite.id}"),
                 ) {
                     Icon(
@@ -506,11 +531,12 @@ private fun FavoriteItemCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text(
+                    AutoResizeSingleLineText(
                         text = favorite.targetPriceBrl?.let {
                             "Meta: ${CurrencyFormatter.formatBrl(it)}"
                         } ?: stringResource(R.string.target_price_set),
                         style = MaterialTheme.typography.labelSmall,
+                        minFontSize = 9.5.sp,
                     )
                 }
 
@@ -576,9 +602,24 @@ private fun TargetPriceDialog(
                         inputText = it
                         errorMessage = null
                     },
-                    label = { Text(stringResource(R.string.target_price_label)) },
-                    placeholder = { Text(stringResource(R.string.target_price_dialog_hint)) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.target_price_label),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.target_price_dialog_hint),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                     singleLine = true,
+                    maxLines = 1,
                     isError = errorMessage != null,
                     supportingText = errorMessage?.let { msg -> { Text(msg) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

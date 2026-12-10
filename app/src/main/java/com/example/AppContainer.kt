@@ -108,4 +108,8 @@ class AppContainer(context: Context) {
     val recentSearchStore: com.example.data.local.RecentSearchStore by lazy {
         com.example.data.local.RecentSearchStore(appContext)
     }
+
+    val termsPreferencesStore: com.example.data.local.TermsPreferencesStore by lazy {
+        com.example.data.local.TermsPreferencesStore(appContext)
+    }
 }

@@ -30,6 +30,12 @@ object ApiCredentials {
     val mercadoLivreClientSecret: String
         get() = BuildConfig.ML_CLIENT_SECRET.trim()
 
+    val mercadoLivreMattTool: String
+        get() = BuildConfig.ML_MATT_TOOL.trim()
+
+    val mercadoLivreMattWord: String
+        get() = BuildConfig.ML_MATT_WORD.trim()
+
     val hasAliExpressCredentials: Boolean
         get() = aliExpressAppKey.isConfigured() && aliExpressAppSecret.isConfigured()
 
@@ -38,4 +44,7 @@ object ApiCredentials {
 
     val hasMercadoLivreCredentials: Boolean
         get() = mercadoLivreAppId.isConfigured() && mercadoLivreClientSecret.isConfigured()
+
+    val hasMercadoLivreAffiliateConfig: Boolean
+        get() = mercadoLivreMattTool.isConfigured() && mercadoLivreMattWord.isConfigured()
 }

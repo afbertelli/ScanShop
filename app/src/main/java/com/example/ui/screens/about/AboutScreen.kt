@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,7 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.FilterAlt
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Storefront
@@ -31,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,23 +50,35 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
 import com.example.domain.model.StoreType
+import com.example.ui.components.AutoResizeSingleLineText
+import com.example.ui.components.LocalResponsiveMetrics
 import com.example.ui.theme.LocalStoreColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
+    onOpenTerms: () -> Unit,
 ) {
     val storeColors = LocalStoreColors.current
+    val metrics = LocalResponsiveMetrics.current
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.about_title)) },
+                title = {
+                    Text(
+                        text = stringResource(R.string.about_title),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -81,12 +98,12 @@ fun AboutScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = metrics.screenHorizontalPadding, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
                 modifier = Modifier.widthIn(max = 620.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing),
             ) {
                 // Brand Identity Card
                 Card(
@@ -100,7 +117,7 @@ fun AboutScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(if (metrics.isCompactSmall) 11.dp else 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -108,10 +125,13 @@ fun AboutScreen(
                             painter = painterResource(id = R.drawable.ic_scanshop_emblem),
                             contentDescription = stringResource(R.string.app_name),
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(if (metrics.isCompactSmall) 46.dp else 52.dp)
                                 .clip(RoundedCornerShape(14.dp)),
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -120,6 +140,9 @@ fun AboutScreen(
                                     text = stringResource(R.string.app_name),
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(7.dp),
@@ -129,6 +152,8 @@ fun AboutScreen(
                                         text = "${stringResource(R.string.about_version_label)} ${BuildConfig.VERSION_NAME}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                     )
                                 }
@@ -140,6 +165,28 @@ fun AboutScreen(
                             )
                         }
                     }
+                }
+
+                // Quick action to revisit Terms of Use & Disclaimer anytime
+                OutlinedButton(
+                    onClick = onOpenTerms,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("about_view_terms_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Gavel,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    AutoResizeSingleLineText(
+                        text = stringResource(R.string.about_view_terms_button),
+                        style = MaterialTheme.typography.labelLarge,
+                        minFontSize = 11.sp,
+                    )
                 }
 
                 // Ownership & Developer Card
@@ -262,6 +309,13 @@ fun AboutScreen(
                         )
                     }
                 }
+
+                // Privacy & Transparency Card
+                InfoSectionCard(
+                    icon = Icons.Outlined.PrivacyTip,
+                    title = stringResource(R.string.about_privacy_title),
+                    body = stringResource(R.string.about_privacy_body),
+                )
 
                 Spacer(modifier = Modifier.height(8.dp))
             }

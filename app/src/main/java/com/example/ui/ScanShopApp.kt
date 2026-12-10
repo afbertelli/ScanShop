@@ -37,8 +37,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +53,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -58,6 +65,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.AppContainer
 import com.example.R
+import com.example.ui.components.AutoResizeSingleLineText
+import com.example.ui.components.LocalResponsiveMetrics
+import com.example.ui.components.ResponsiveMetrics
+import com.example.ui.components.scaledTypography
 import com.example.ui.screens.about.AboutScreen
 import com.example.ui.screens.favorites.FavoritesScreen
 import com.example.ui.screens.favorites.FavoritesViewModel
@@ -65,11 +76,14 @@ import com.example.ui.screens.promos.PromosScreen
 import com.example.ui.screens.promos.PromosViewModel
 import com.example.ui.screens.search.SearchScreen
 import com.example.ui.screens.search.SearchViewModel
+import com.example.ui.screens.splash.TermsSplashScreen
+import com.example.ui.theme.ScanShopTypography
 
 const val ROUTE_SEARCH = "search"
 const val ROUTE_PROMOS = "promos"
 const val ROUTE_FAVORITES = "favorites"
 const val ROUTE_ABOUT = "about"
+const val ROUTE_TERMS = "terms"
 
 private data class TopLevelDestination(
     val route: String,
@@ -128,12 +142,16 @@ fun ScanShopApp(
     val favoriteIds by favoritesViewModel.favoriteIds.collectAsStateWithLifecycle()
     val favoritesUiState by favoritesViewModel.uiState.collectAsStateWithLifecycle()
 
+    var showTermsSplash by rememberSaveable {
+        mutableStateOf(container.termsPreferencesStore.shouldShowSplashOnLaunch())
+    }
+
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_SEARCH
-    val isTopLevel = currentRoute != ROUTE_ABOUT
+    val isTopLevel = currentRoute != ROUTE_ABOUT && currentRoute != ROUTE_TERMS
 
-    LaunchedEffect(openFavoritesOnLaunch) {
-        if (openFavoritesOnLaunch) {
+    LaunchedEffect(openFavoritesOnLaunch, showTermsSplash) {
+        if (openFavoritesOnLaunch && !showTermsSplash) {
             navController.navigate(ROUTE_FAVORITES) {
                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                 launchSingleTop = true
@@ -153,111 +171,150 @@ fun ScanShopApp(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 680.dp
+        val metrics = remember(maxWidth) { ResponsiveMetrics.fromWidth(maxWidth) }
+        val responsiveTypography = remember(metrics.fontScaleFactor) {
+            scaledTypography(ScanShopTypography, metrics.fontScaleFactor)
+        }
+        val useNavRail = metrics.useNavRail
 
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            topBar = {
-                if (isTopLevel) {
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                        ),
-                        title = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+        CompositionLocalProvider(LocalResponsiveMetrics provides metrics) {
+            MaterialTheme(
+                colorScheme = MaterialTheme.colorScheme,
+                typography = responsiveTypography,
+                shapes = MaterialTheme.shapes,
+            ) {
+                if (showTermsSplash) {
+                    TermsSplashScreen(
+                        initialDontShowAgain = !container.termsPreferencesStore.shouldShowSplashOnLaunch(),
+                        onContinue = { dontShowAgain ->
+                            container.termsPreferencesStore.setHideSplashOnLaunch(dontShowAgain)
+                            showTermsSplash = false
+                        },
+                    )
+                } else {
+                    Scaffold(
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    topBar = {
+                        if (isTopLevel) {
+                            TopAppBar(
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                ),
+                                title = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(
+                                            if (metrics.isCompactSmall) 8.dp else 10.dp,
+                                        ),
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.ic_scanshop_emblem),
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(metrics.topBarEmblemSize)
+                                                .clip(RoundedCornerShape(10.dp)),
+                                        )
+                                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                                            Text(
+                                                text = stringResource(R.string.app_name),
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            AutoResizeSingleLineText(
+                                                text = stringResource(R.string.app_tagline),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                minFontSize = 9.sp,
+                                            )
+                                        }
+                                    }
+                                },
+                                actions = {
+                                    IconButton(
+                                        onClick = { navController.navigate(ROUTE_ABOUT) },
+                                        modifier = Modifier.testTag("about_info_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Info,
+                                            contentDescription = stringResource(R.string.cd_about_button),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        if (isTopLevel && !useNavRail) {
+                            NavigationBar(
+                                windowInsets = WindowInsets.navigationBars,
+                                containerColor = MaterialTheme.colorScheme.surface,
                             ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_scanshop_emblem),
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
-                                )
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.app_name),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.app_tagline),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                topLevelDestinations.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateTopLevel(dest.route) },
+                                        icon = {
+                                            DestinationIcon(
+                                                destination = dest,
+                                                selected = selected,
+                                                favoriteCount = favoriteCount,
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(dest.labelRes),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("nav_tab_${dest.route}"),
                                     )
                                 }
                             }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = { navController.navigate(ROUTE_ABOUT) },
-                                modifier = Modifier.testTag("about_info_button"),
+                        }
+                    },
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    ) {
+                        if (isTopLevel && useNavRail) {
+                            NavigationRail(
+                                modifier = Modifier.fillMaxHeight(),
+                                containerColor = MaterialTheme.colorScheme.surface,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Info,
-                                    contentDescription = stringResource(R.string.cd_about_button),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                topLevelDestinations.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { navigateTopLevel(dest.route) },
+                                        icon = {
+                                            DestinationIcon(
+                                                destination = dest,
+                                                selected = selected,
+                                                favoriteCount = favoriteCount,
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(dest.labelRes),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("nav_rail_${dest.route}"),
+                                    )
+                                }
                             }
-                        },
-                    )
-                }
-            },
-            bottomBar = {
-                if (isTopLevel && !useNavRail) {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ) {
-                        topLevelDestinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTopLevel(dest.route) },
-                                icon = {
-                                    DestinationIcon(
-                                        destination = dest,
-                                        selected = selected,
-                                        favoriteCount = favoriteCount,
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag("nav_tab_${dest.route}"),
-                            )
                         }
-                    }
-                }
-            },
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                if (isTopLevel && useNavRail) {
-                    NavigationRail(
-                        modifier = Modifier.fillMaxHeight(),
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ) {
-                        topLevelDestinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateTopLevel(dest.route) },
-                                icon = {
-                                    DestinationIcon(
-                                        destination = dest,
-                                        selected = selected,
-                                        favoriteCount = favoriteCount,
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag("nav_rail_${dest.route}"),
-                            )
-                        }
-                    }
-                }
 
                 Box(modifier = Modifier.weight(1f)) {
                     NavHost(
@@ -314,9 +371,24 @@ fun ScanShopApp(
                         composable(ROUTE_ABOUT) {
                             AboutScreen(
                                 onBack = { navController.popBackStack() },
+                                onOpenTerms = { navController.navigate(ROUTE_TERMS) },
+                            )
+                        }
+
+                        composable(ROUTE_TERMS) {
+                            TermsSplashScreen(
+                                initialDontShowAgain = !container.termsPreferencesStore.shouldShowSplashOnLaunch(),
+                                onContinue = { dontShowAgain ->
+                                    container.termsPreferencesStore.setHideSplashOnLaunch(dontShowAgain)
+                                    navController.popBackStack()
+                                },
+                                onBack = { navController.popBackStack() },
                             )
                         }
                     }
+                }
+            }
+        }
                 }
             }
         }

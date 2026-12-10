@@ -7,12 +7,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,11 +48,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.logic.AffiliateLinkBuilder
 import com.example.domain.model.ProductOffer
 import com.example.domain.model.PromoCategory
 import com.example.domain.model.StoreType
+import com.example.ui.components.AutoResizeSingleLineText
+import com.example.ui.components.LocalResponsiveMetrics
 import com.example.ui.components.StoreCarouselSection
 
 @Composable
@@ -65,6 +70,7 @@ fun PromosScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val metrics = LocalResponsiveMetrics.current
     val orderedStores = remember(uiState.storeFeeds) { uiState.orderedStores }
     val handleOfferClick = remember(context) {
         { offer: ProductOffer ->
@@ -97,30 +103,31 @@ fun PromosScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing),
     ) {
         // Compact Editorial Weekly Deals Hero Banner
         item(key = "promos_hero_banner") {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                    .padding(horizontal = metrics.screenHorizontalPadding, vertical = 2.dp),
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(106.dp),
+                        .height(IntrinsicSize.Min)
+                        .heightIn(min = 96.dp),
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_promo_banner_1796402468805),
                         contentDescription = stringResource(R.string.promos_title),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.matchParentSize(),
                         contentScale = ContentScale.Crop,
                     )
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
                                     colors = listOf(
@@ -133,9 +140,12 @@ fun PromosScreen(
                     )
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = if (metrics.isCompactSmall) 11.dp else 14.dp,
+                                vertical = 12.dp,
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(
@@ -152,34 +162,39 @@ fun PromosScreen(
                                     tint = Color(0xFF4ADE80),
                                     modifier = Modifier.size(18.dp),
                                 )
-                                Text(
+                                AutoResizeSingleLineText(
                                     text = stringResource(R.string.promos_title),
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    minFontSize = 14.sp,
                                 )
                             }
                             Text(
                                 text = stringResource(R.string.promos_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.88f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = if (metrics.isCompactSmall) 10.5.sp else 11.5.sp,
+                                    lineHeight = if (metrics.isCompactSmall) 14.sp else 15.sp,
+                                ),
+                                color = Color.White.copy(alpha = 0.90f),
                             )
                         }
 
                         FilledTonalButton(
                             onClick = onRefreshAll,
                             enabled = !uiState.isRefreshing,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(
+                                horizontal = if (metrics.isCompactSmall) 10.dp else 12.dp,
+                                vertical = 8.dp,
+                            ),
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = Color.White.copy(alpha = 0.22f),
                                 contentColor = Color.White,
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("promos_refresh_button"),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("promos_refresh_button"),
                         ) {
                             if (uiState.isRefreshing) {
                                 CircularProgressIndicator(
@@ -191,13 +206,14 @@ fun PromosScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
                                     contentDescription = stringResource(R.string.cd_refresh_promos),
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(
+                            AutoResizeSingleLineText(
                                 text = if (uiState.isRefreshing) "Atualizando…" else "Atualizar",
                                 style = MaterialTheme.typography.labelSmall,
+                                minFontSize = 9.5.sp,
                             )
                         }
                     }
@@ -211,14 +227,22 @@ fun PromosScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = metrics.screenHorizontalPadding),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PromoCategory.entries.forEach { category ->
                     FilterChip(
                         selected = uiState.selectedCategory == category,
                         onClick = { onSelectCategory(category) },
-                        label = { Text(category.label, style = MaterialTheme.typography.labelSmall) },
+                        label = {
+                            Text(
+                                text = category.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                         modifier = Modifier.testTag("promo_cat_${category.id}"),
                     )
                 }

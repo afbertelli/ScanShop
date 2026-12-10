@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.logic.CurrencyFormatter
 import com.example.domain.model.PriceRangeFilter
@@ -60,10 +63,10 @@ fun PriceFilterSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 text = "Ordenação e faixa de preço",
@@ -84,7 +87,14 @@ fun PriceFilterSheet(
                         FilterChip(
                             selected = selectedSort == option,
                             onClick = { selectedSort = option },
-                            label = { Text(option.label) },
+                            label = {
+                                Text(
+                                    text = option.label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                             modifier = Modifier.testTag("sheet_sort_${option.name.lowercase()}"),
                         )
                     }
@@ -99,14 +109,28 @@ fun PriceFilterSheet(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     OutlinedTextField(
                         value = minText,
                         onValueChange = { minText = it },
-                        label = { Text(stringResource(R.string.price_min_label)) },
-                        placeholder = { Text("0,00") },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.price_min_label),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "0,00",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        },
                         singleLine = true,
+                        maxLines = 1,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -116,9 +140,23 @@ fun PriceFilterSheet(
                     OutlinedTextField(
                         value = maxText,
                         onValueChange = { maxText = it },
-                        label = { Text(stringResource(R.string.price_max_label)) },
-                        placeholder = { Text("5000,00") },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.price_max_label),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "5000,00",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        },
                         singleLine = true,
+                        maxLines = 1,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -132,7 +170,7 @@ fun PriceFilterSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
                     onClick = {
@@ -141,10 +179,14 @@ fun PriceFilterSheet(
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("filter_clear_button"),
                 ) {
-                    Text(stringResource(R.string.clear_filter))
+                    AutoResizeSingleLineText(
+                        text = stringResource(R.string.clear_filter),
+                        style = MaterialTheme.typography.labelLarge,
+                        minFontSize = 11.sp,
+                    )
                 }
                 Button(
                     onClick = {
@@ -165,10 +207,14 @@ fun PriceFilterSheet(
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("filter_apply_button"),
                 ) {
-                    Text(stringResource(R.string.apply_filter))
+                    AutoResizeSingleLineText(
+                        text = stringResource(R.string.apply_filter),
+                        style = MaterialTheme.typography.labelLarge,
+                        minFontSize = 11.sp,
+                    )
                 }
             }
         }

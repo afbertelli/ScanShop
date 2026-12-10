@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -61,6 +62,7 @@ fun ProductOfferCard(
     modifier: Modifier = Modifier,
 ) {
     val storeColors = LocalStoreColors.current
+    val metrics = LocalResponsiveMetrics.current
     val context = LocalContext.current
     val imageRequest = remember(offer.imageUrl, context) {
         ImageRequest.Builder(context)
@@ -76,7 +78,7 @@ fun ProductOfferCard(
 
     Card(
         modifier = modifier
-            .width(188.dp)
+            .width(metrics.offerCardWidth)
             .testTag("product_card_${offer.id}")
             .clickable(onClick = onCardClick),
         shape = RoundedCornerShape(16.dp),
@@ -91,7 +93,7 @@ fun ProductOfferCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(112.dp)
+                    .height(metrics.offerCardImageHeight)
                     .background(Color.White),
             ) {
                 AsyncImage(
@@ -173,6 +175,9 @@ fun ProductOfferCard(
                             } else {
                                 storeColors.badgeContainer(offer.store)
                             },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
@@ -189,7 +194,7 @@ fun ProductOfferCard(
                     modifier = Modifier.padding(end = 4.dp),
                 )
 
-                // Inline price + optional original price (eliminates wasted empty vertical spacer)
+                // Inline price + optional original price (auto-resizes so large BRL values never wrap)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -197,12 +202,13 @@ fun ProductOfferCard(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Text(
+                    AutoResizeSingleLineText(
                         text = formattedPrice,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
+                        minFontSize = 12.sp,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (formattedOriginalPrice != null) {
                         Text(
@@ -211,6 +217,7 @@ fun ProductOfferCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textDecoration = TextDecoration.LineThrough,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -311,6 +318,8 @@ private fun MatchBadgePill(matchLevel: MatchLevel) {
                 fontWeight = FontWeight.SemiBold,
                 color = fg,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
