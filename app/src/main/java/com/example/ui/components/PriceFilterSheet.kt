@@ -38,6 +38,7 @@ import com.example.R
 import com.example.domain.logic.CurrencyFormatter
 import com.example.domain.model.PriceRangeFilter
 import com.example.domain.model.SortOption
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -50,10 +51,10 @@ fun PriceFilterSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedSort by remember { mutableStateOf(currentSort) }
     var minText by remember {
-        mutableStateOf(currentRange.minBrl?.let { "%.2f".format(it).replace(".", ",") }.orEmpty())
+        mutableStateOf(currentRange.minBrl?.let { String.format(Locale.US, "%.2f", it).replace(".", ",") }.orEmpty())
     }
     var maxText by remember {
-        mutableStateOf(currentRange.maxBrl?.let { "%.2f".format(it).replace(".", ",") }.orEmpty())
+        mutableStateOf(currentRange.maxBrl?.let { String.format(Locale.US, "%.2f", it).replace(".", ",") }.orEmpty())
     }
 
     ModalBottomSheet(

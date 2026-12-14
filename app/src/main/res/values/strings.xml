@@ -5,6 +5,7 @@
     <!-- Navigation -->
     <string name="nav_search">Busca</string>
     <string name="nav_promos">Promoções</string>
+    <string name="nav_coupons">Cupons</string>
     <string name="nav_favorites">Favoritos</string>
     <string name="cd_about_button">Sobre o ScanShop</string>
 
@@ -120,6 +121,9 @@
     <string name="about_privacy_title">Privacidade e transparência</string>
     <string name="about_privacy_body">O ScanShop não exige cadastro nem coleta dados pessoais. Seus favoritos, histórico recente e alertas ficam armazenados apenas no seu aparelho, e o microfone só é usado quando você toca na busca por voz. Os links podem conter identificação de afiliado, sem qualquer custo adicional no preço final exibido pelas lojas.</string>
     <string name="about_view_terms_button">Reexibir Termos de Uso e Isenção</string>
+    <string name="about_privacy_policy_button">Política de Privacidade</string>
+    <string name="privacy_policy_url">https://sites.google.com/view/scanshop-privacidade</string>
+    <string name="open_privacy_policy_error">Não foi possível abrir a Política de Privacidade.</string>
     <string name="cd_back">Voltar</string>
 
     <!-- Splash / Terms of Use & Disclaimer -->
@@ -137,4 +141,37 @@
     <string name="terms_accept_note">Ao continuar, você declara estar ciente dos Termos de Uso e da Isenção de Responsabilidade.</string>
     <string name="terms_dont_show_again">Não exibir novamente ao iniciar o app</string>
     <string name="terms_accept_button">Concordar e continuar</string>
+
+    <!-- Coupons Screen -->
+    <string name="coupons_title">Cupons e Campanhas</string>
+    <string name="coupons_subtitle">Cupons do AliExpress e ofertas com cupom e desconto no Mercado Livre e Shopee</string>
+    <string name="coupons_search_placeholder">Buscar cupom por produto ou tema…</string>
+    <string name="coupons_filter_code_only">Só com código</string>
+    <string name="coupons_refresh">Atualizar</string>
+    <string name="coupons_refreshing">Atualizando…</string>
+    <string name="cd_refresh_coupons">Atualizar cupons</string>
+    <string name="coupons_how_it_works_note">Ao tocar em \"Copiar e ir\", o código é copiado automaticamente para você colar no carrinho da loja oficial.</string>
+    <string name="coupons_copy_and_open">Copiar e ir para a loja</string>
+    <string name="coupons_copied_and_open">Copiado! Abrir loja</string>
+    <string name="coupons_claim_direct">Resgatar na %1$s</string>
+    <string name="coupons_open_discount_offer">Abrir oferta com desconto</string>
+    <string name="coupons_activate_listing_coupon">Ativar cupom no anúncio</string>
+    <string name="coupons_direct_claim_badge">Resgate direto</string>
+    <string name="coupons_official_code_badge">Cupom oficial</string>
+    <string name="coupons_direct_claim_hint">Resgate com 1 toque na página oficial da loja — sem precisar digitar código.</string>
+    <string name="coupons_discount_applied_hint">Desconto aplicado direto no anúncio oficial — sem código para digitar.</string>
+    <string name="coupons_listing_coupon_hint">Ative o cupom direto na página do anúncio no %1$s.</string>
+    <string name="coupons_min_spend">Mín. %1$s</string>
+    <string name="coupons_valid_until">Até %1$s</string>
+    <string name="coupons_copied_toast">Cupom %1$s copiado! Cole no carrinho do %2$s.</string>
+    <string name="coupons_code_copied_only_toast">Código %1$s copiado para a área de transferência.</string>
+    <string name="cd_copy_coupon_code">Copiar código do cupom</string>
+    <string name="cd_share_coupon">Compartilhar cupom</string>
+    <string name="coupons_empty_title">Nenhum cupom encontrado agora</string>
+    <string name="coupons_empty_subtitle">Tente outro termo de busca, desative o filtro ou toque em Atualizar para consultar novas campanhas oficiais.</string>
+    <string name="coupons_clear_filters">Limpar filtros</string>
+    <string name="coupons_loading">Buscando cupons e descontos no Mercado Livre, Shopee e AliExpress…</string>
+    <string name="cd_search_coupons">Buscar cupons</string>
+    <string name="coupons_store_error_title">Falha ao carregar</string>
+    <string name="coupons_count_label">%1$d cupons e campanhas</string>
 </resources>

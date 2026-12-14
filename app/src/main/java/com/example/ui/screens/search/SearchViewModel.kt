@@ -304,7 +304,7 @@ class SearchViewModel(
                 val updated = state.storeFeeds.toMutableMap()
                 val existing = updated[store] ?: StoreFeedState(store)
                 val mergedItems = if (isReset) {
-                    result.items
+                    result.items.distinctBy { it.id }
                 } else {
                     (existing.items + result.items).distinctBy { it.id }
                 }

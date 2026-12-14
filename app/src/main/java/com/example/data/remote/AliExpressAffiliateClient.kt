@@ -2,6 +2,8 @@ package com.example.data.remote
 
 import com.example.data.config.ApiCredentials
 import com.example.domain.logic.AffiliateLinkBuilder
+import com.example.domain.model.CouponOffer
+import com.example.domain.model.CouponPageResult
 import com.example.domain.model.PriceRangeFilter
 import com.example.domain.model.ProductOffer
 import com.example.domain.model.PromoCategory
@@ -9,6 +11,7 @@ import com.example.domain.model.SortOption
 import com.example.domain.model.StoreError
 import com.example.domain.model.StorePageResult
 import com.example.domain.model.StoreType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,6 +24,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class AliExpressAffiliateClient(
@@ -248,6 +253,264 @@ class AliExpressAffiliateClient(
         result.items.firstOrNull()?.priceBrl
     }
 
+    /**
+     * Fetches live official AliExpress promo codes (promo_code_info) via hotproduct.query,
+     * product.query, and featuredpromo.products.get — never fabricating any coupon code.
+     * Every returned coupon links via the user's tracking_id / s.click.aliexpress.com promotion_link.
+     */
+    suspend fun fetchOfficialCoupons(
+        keyword: String? = null,
+        page: Int = 1,
+    ): CouponPageResult = withContext(Dispatchers.IO) {
+        if (!ApiCredentials.hasAliExpressCredentials) {
+            return@withContext CouponPageResult(
+                store = StoreType.ALIEXPRESS,
+                items = emptyList(),
+                page = page,
+                hasNextPage = false,
+                error = StoreError.MissingCredentials,
+            )
+        }
+
+        val cleanKw = keyword?.trim()?.takeIf { it.isNotBlank() }
+        val nowMs = System.currentTimeMillis()
+
+        val rawProductsLists = coroutineScope {
+            if (cleanKw != null) {
+                val hotJob = async {
+                    executeRawProductsCall(
+                        methodParams = mapOf(
+                            "method" to "aliexpress.affiliate.hotproduct.query",
+                            "keywords" to cleanKw,
+                            "target_currency" to "BRL",
+                            "target_language" to "PT",
+                            "ship_to_country" to "BR",
+                            "tracking_id" to ApiCredentials.aliExpressTrackingId,
+                            "page_no" to page.toString(),
+                            "page_size" to "50",
+                            "sort" to "LAST_VOLUME_DESC",
+                        ),
+                        responseRootKey = "aliexpress_affiliate_hotproduct_query_response",
+                    )
+                }
+                val prodJob = async {
+                    executeRawProductsCall(
+                        methodParams = mapOf(
+                            "method" to "aliexpress.affiliate.product.query",
+                            "keywords" to cleanKw,
+                            "target_currency" to "BRL",
+                            "target_language" to "PT",
+                            "ship_to_country" to "BR",
+                            "tracking_id" to ApiCredentials.aliExpressTrackingId,
+                            "page_no" to page.toString(),
+                            "page_size" to "50",
+                            "sort" to "LAST_VOLUME_DESC",
+                        ),
+                        responseRootKey = "aliexpress_affiliate_product_query_response",
+                    )
+                }
+                listOf(hotJob.await(), prodJob.await())
+            } else {
+                val couponSeeds = listOf(
+                    "fone bluetooth",
+                    "smartwatch",
+                    "mouse gamer",
+                    "projetor",
+                    "parafusadeira",
+                    "ssd nvme",
+                )
+                val start = ((page - 1) * 3) % couponSeeds.size
+                val apiPage = ((page - 1) * 3) / couponSeeds.size + 1
+                val batchSeeds = List(3) { offset -> couponSeeds[(start + offset) % couponSeeds.size] }
+
+                val globalHotJob = async {
+                    executeRawProductsCall(
+                        methodParams = mapOf(
+                            "method" to "aliexpress.affiliate.hotproduct.query",
+                            "target_currency" to "BRL",
+                            "target_language" to "PT",
+                            "ship_to_country" to "BR",
+                            "tracking_id" to ApiCredentials.aliExpressTrackingId,
+                            "page_no" to page.toString(),
+                            "page_size" to "50",
+                            "sort" to "LAST_VOLUME_DESC",
+                        ),
+                        responseRootKey = "aliexpress_affiliate_hotproduct_query_response",
+                    )
+                }
+                val featuredJob = async { fetchFeaturedPromoProductsRaw(page) }
+                val seedJobs = batchSeeds.map { seed ->
+                    async {
+                        executeRawProductsCall(
+                            methodParams = mapOf(
+                                "method" to "aliexpress.affiliate.hotproduct.query",
+                                "keywords" to seed,
+                                "target_currency" to "BRL",
+                                "target_language" to "PT",
+                                "ship_to_country" to "BR",
+                                "tracking_id" to ApiCredentials.aliExpressTrackingId,
+                                "page_no" to apiPage.toString(),
+                                "page_size" to "40",
+                                "sort" to "LAST_VOLUME_DESC",
+                            ),
+                            responseRootKey = "aliexpress_affiliate_hotproduct_query_response",
+                        )
+                    }
+                }
+                listOf(globalHotJob.await(), featuredJob.await()) + seedJobs.awaitAll()
+            }
+        }
+
+        val firstError = rawProductsLists.firstNotNullOfOrNull { it.second }
+        val serverNowMs = rawProductsLists.firstNotNullOfOrNull { it.third } ?: nowMs
+        val allJsonObjects = rawProductsLists.flatMap { it.first }
+
+        // Extract only products with real official promo_code_info from AliExpress
+        val byCodeAndProduct = LinkedHashMap<String, CouponOffer>()
+        val seenCodeCounts = HashMap<String, Int>()
+        for (obj in allJsonObjects) {
+            val coupon = parseCouponFromProductJson(obj, serverNowMs) ?: continue
+            val codeKey = coupon.code?.uppercase(Locale.ROOT) ?: continue
+            // Keep at most 2 distinct product examples per identical coupon code so the feed stays diverse
+            val count = seenCodeCounts[codeKey] ?: 0
+            if (count >= 2) continue
+            val dedupeKey = "${codeKey}_${coupon.id}"
+            if (byCodeAndProduct.putIfAbsent(dedupeKey, coupon) == null) {
+                seenCodeCounts[codeKey] = count + 1
+            }
+        }
+
+        val items = byCodeAndProduct.values.toList()
+        CouponPageResult(
+            store = StoreType.ALIEXPRESS,
+            items = items,
+            page = page,
+            hasNextPage = items.isNotEmpty() && page < 5,
+            error = if (items.isEmpty() && page == 1) firstError ?: StoreError.Empty else null,
+        )
+    }
+
+    private suspend fun fetchFeaturedPromoProductsRaw(page: Int): Triple<List<JSONObject>, StoreError?, Long?> = coroutineScope {
+        val promoNamesResp = executeSignedAliExpressJson(
+            methodParams = mapOf(
+                "method" to "aliexpress.affiliate.featuredpromo.get",
+            ),
+        )
+        val root = promoNamesResp.first
+            ?: return@coroutineScope Triple(emptyList<JSONObject>(), promoNamesResp.second, promoNamesResp.third)
+        val promosArray = root.optJSONObject("aliexpress_affiliate_featuredpromo_get_response")
+            ?.optJSONObject("resp_result")
+            ?.optJSONObject("result")
+            ?.optJSONObject("promos")
+            ?.optJSONArray("promo")
+            ?: return@coroutineScope Triple(emptyList<JSONObject>(), null, promoNamesResp.third)
+
+        val activePromoNames = (0 until promosArray.length())
+            .asSequence()
+            .mapNotNull { promosArray.optJSONObject(it)?.optString("promo_name")?.takeIf { n -> n.isNotBlank() } }
+            .distinct()
+            .take(3)
+            .toList()
+
+        if (activePromoNames.isEmpty()) {
+            return@coroutineScope Triple(emptyList<JSONObject>(), null, promoNamesResp.third)
+        }
+
+        val batches = activePromoNames.map { promoName ->
+            async {
+                executeRawProductsCall(
+                    methodParams = mapOf(
+                        "method" to "aliexpress.affiliate.featuredpromo.products.get",
+                        "promotion_name" to promoName,
+                        "target_currency" to "BRL",
+                        "target_language" to "PT",
+                        "country" to "BR",
+                        "tracking_id" to ApiCredentials.aliExpressTrackingId,
+                        "page_no" to page.toString(),
+                        "page_size" to "50",
+                        "sort" to "LAST_VOLUME_DESC",
+                    ),
+                    responseRootKey = "aliexpress_affiliate_featuredpromo_products_get_response",
+                )
+            }
+        }.awaitAll()
+
+        Triple(
+            batches.flatMap { it.first },
+            batches.firstNotNullOfOrNull { it.second },
+            batches.firstNotNullOfOrNull { it.third } ?: promoNamesResp.third,
+        )
+    }
+
+    private fun executeRawProductsCall(
+        methodParams: Map<String, String>,
+        responseRootKey: String,
+    ): Triple<List<JSONObject>, StoreError?, Long?> {
+        val (root, err, serverDateMs) = executeSignedAliExpressJson(methodParams)
+        if (root == null) return Triple(emptyList(), err, serverDateMs)
+
+        val productsArray = root.optJSONObject(responseRootKey)
+            ?.optJSONObject("resp_result")
+            ?.optJSONObject("result")
+            ?.optJSONObject("products")
+            ?.optJSONArray("product")
+            ?: JSONArray()
+
+        val list = ArrayList<JSONObject>(productsArray.length())
+        for (i in 0 until productsArray.length()) {
+            productsArray.optJSONObject(i)?.let { list.add(it) }
+        }
+        return Triple(list, null, serverDateMs)
+    }
+
+    private fun executeSignedAliExpressJson(
+        methodParams: Map<String, String>,
+    ): Triple<JSONObject?, StoreError?, Long?> {
+        return try {
+            val allParams = LinkedHashMap<String, String>()
+            allParams["app_key"] = ApiCredentials.aliExpressAppKey
+            allParams["timestamp"] = System.currentTimeMillis().toString()
+            allParams["sign_method"] = "sha256"
+            allParams["v"] = "2.0"
+            allParams["format"] = "json"
+            allParams.putAll(methodParams)
+
+            val signature = SignatureUtils.signAliExpressParams(allParams, ApiCredentials.aliExpressAppSecret)
+            allParams["sign"] = signature
+
+            val formBuilder = FormBody.Builder()
+            allParams.forEach { (k, v) -> formBuilder.add(k, v) }
+
+            val request = Request.Builder()
+                .url(endpoint)
+                .post(formBuilder.build())
+                .header("Accept", "application/json")
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                val serverDateMs = response.headers.getDate("Date")?.time
+                if (!response.isSuccessful) {
+                    return Triple(null, StoreError.Network("AliExpress retornou HTTP ${response.code}."), serverDateMs)
+                }
+                val body = response.body?.string()
+                    ?: return Triple(null, StoreError.Network("Resposta vazia do AliExpress."), serverDateMs)
+                val root = JSONObject(body)
+                if (root.has("error_response")) {
+                    val errMsg = root.optJSONObject("error_response")?.optString("msg")
+                        ?: "Erro na API do AliExpress."
+                    return Triple(null, StoreError.Network(errMsg), serverDateMs)
+                }
+                Triple(root, null, serverDateMs)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            Triple(null, StoreError.Network("Erro de conexão com o AliExpress."), null)
+        } catch (_: Exception) {
+            Triple(null, StoreError.Network("Falha ao consultar cupons do AliExpress."), null)
+        }
+    }
+
     private fun executeProductListCall(
         methodParams: Map<String, String>,
         responseRootKey: String,
@@ -338,6 +601,8 @@ class AliExpressAffiliateClient(
                     error = if (offers.isEmpty() && page == 1) StoreError.Empty else null,
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             StorePageResult(
                 store = StoreType.ALIEXPRESS,
@@ -504,6 +769,103 @@ class AliExpressAffiliateClient(
             }
 
             return ACCESSORY_PHRASES.any { phrase -> normalized.contains(phrase) }
+        }
+
+        internal fun parseCouponFromProductJson(
+            json: JSONObject,
+            nowMs: Long = System.currentTimeMillis(),
+        ): CouponOffer? {
+            val promoInfo = json.optJSONObject("promo_code_info") ?: return null
+            val promoCode = promoInfo.optString("promo_code").trim()
+            if (promoCode.isBlank()) return null
+
+            val productId = json.optString("product_id").trim().ifBlank { return null }
+            val title = json.optString("product_title").trim().ifBlank { return null }
+            if (isPromoCaseOrTrivialAccessory(title)) return null
+
+            val endRaw = promoInfo.optString("code_availabletime_end").trim()
+            val endMs = parseAliExpressDateMs(endRaw)
+            if (endMs != null && endMs < nowMs) {
+                return null
+            }
+
+            val rawUrl = json.optString("product_detail_url").ifBlank {
+                "https://pt.aliexpress.com/item/$productId.html"
+            }
+            val promoUrl = promoInfo.optString("code_promotionurl").takeIf { it.isNotBlank() }
+                ?: json.optString("promotion_link").takeIf { it.isNotBlank() }
+            val affiliateUrl = AffiliateLinkBuilder.buildAffiliateUrl(
+                store = StoreType.ALIEXPRESS,
+                rawUrl = rawUrl,
+                apiGeneratedAffiliateUrl = promoUrl,
+            )
+
+            val salePrice = json.optString("target_sale_price").toDoubleOrNull()
+                ?: json.optString("app_sale_price").toDoubleOrNull()
+            val origPrice = json.optString("target_original_price").toDoubleOrNull()
+                ?.takeIf { orig -> salePrice != null && orig > salePrice }
+            val discountLabel = formatAliExpressMoneyLabel(promoInfo.optString("code_value"))?.let { "$it OFF" }
+                ?: "Cupom Oficial"
+            val minSpendLabel = formatAliExpressMoneyLabel(promoInfo.optString("code_mini_spend"))
+            val expiresLabel = endMs?.let { ms ->
+                SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("pt-BR")).format(Date(ms))
+            }
+
+            return CouponOffer(
+                id = "ali_coupon_${productId}_${promoCode.uppercase(Locale.ROOT)}",
+                store = StoreType.ALIEXPRESS,
+                title = title,
+                subtitle = json.optString("shop_name").takeIf { it.isNotBlank() },
+                code = promoCode,
+                discountLabel = discountLabel,
+                minSpendLabel = minSpendLabel,
+                expiresAtLabel = expiresLabel,
+                expiresAtEpochMs = endMs,
+                imageUrl = AffiliateLinkBuilder.normalizeHttpsUrl(json.optString("product_main_image_url")),
+                affiliateUrl = affiliateUrl,
+                productPriceBrl = salePrice?.takeIf { it > 0.0 },
+                originalPriceBrl = origPrice,
+                isDirectClaim = false,
+            )
+        }
+
+        private fun parseAliExpressDateMs(raw: String): Long? {
+            if (raw.isBlank()) return null
+            val patterns = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd")
+            for (pattern in patterns) {
+                val parsed = runCatching {
+                    SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }.parse(raw)?.time
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
+            return null
+        }
+
+        internal fun formatAliExpressMoneyLabel(raw: String?): String? {
+            val cleaned = raw?.trim().orEmpty()
+            if (cleaned.isBlank()) return null
+
+            // Handle descriptive strings like "On order over USD 20, get USD 3 off"
+            val getOffMatch = Regex(
+                """(?:get|save|desconto(?:\s+de)?)\s*(?:R\$|BRL|US\$|USD|\$)?\s*(\d+(?:[.,]\d+)?)""",
+                RegexOption.IGNORE_CASE,
+            ).find(cleaned)
+            val targetText = getOffMatch?.value ?: cleaned
+            val numberMatch = getOffMatch ?: Regex("""(\d+(?:[.,]\d+)?)""").find(cleaned)
+            val amount = numberMatch?.groupValues?.get(1)?.replace(",", ".")?.toDoubleOrNull()
+            if (amount == null || amount <= 0.0) return cleaned
+            val formattedNum = if (amount % 1.0 == 0.0) {
+                amount.toInt().toString()
+            } else {
+                String.format(Locale.forLanguageTag("pt-BR"), "%.2f", amount)
+            }
+            return when {
+                targetText.contains("BRL", ignoreCase = true) || targetText.contains("R$") -> "R$ $formattedNum"
+                targetText.contains("USD", ignoreCase = true) || targetText.contains("US", ignoreCase = true) || targetText.contains("$") -> "US$ $formattedNum"
+                cleaned.contains("BRL", ignoreCase = true) || cleaned.contains("R$") -> "R$ $formattedNum"
+                cleaned.contains("USD", ignoreCase = true) || cleaned.contains("US", ignoreCase = true) || cleaned.contains("$") -> "US$ $formattedNum"
+                else -> "R$ $formattedNum"
+            }
         }
     }
 }

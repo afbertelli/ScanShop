@@ -106,29 +106,35 @@ class FavoritesRepository(
                         semaphore.release()
                     }
                 }
-                val effectivePrice = livePrice ?: entity.currentPriceBrl
+                if (livePrice == null) {
+                    return@async Pair(false, null)
+                }
+
                 val target = entity.targetPriceBrl
-                val targetReached = target != null && effectivePrice <= target
+                val targetReached = target != null && livePrice <= target
+                val shouldNotifyDrop = target != null &&
+                    livePrice <= target &&
+                    (!entity.priceDropped || livePrice < entity.currentPriceBrl)
 
                 favoriteDao.updateCheckedPrice(
                     id = entity.id,
-                    newPrice = effectivePrice,
+                    newPrice = livePrice,
                     checkedAt = now,
                     priceDropped = targetReached,
                 )
 
-                val event = if (targetReached && target != null) {
+                val event = if (shouldNotifyDrop) {
                     PriceDropEvent(
                         favoriteId = entity.id,
                         title = entity.title,
                         store = store,
-                        newPriceBrl = effectivePrice,
+                        newPriceBrl = livePrice,
                         targetPriceBrl = target,
                     )
                 } else {
                     null
                 }
-                Pair(livePrice != null, event)
+                Pair(true, event)
             }
         }.awaitAll()
 

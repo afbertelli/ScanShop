@@ -3,6 +3,8 @@ package com.example.data.remote
 import android.text.Html
 import com.example.data.config.ApiCredentials
 import com.example.domain.logic.AffiliateLinkBuilder
+import com.example.domain.model.CouponOffer
+import com.example.domain.model.CouponPageResult
 import com.example.domain.model.PriceRangeFilter
 import com.example.domain.model.ProductOffer
 import com.example.domain.model.PromoCategory
@@ -13,6 +15,7 @@ import com.example.domain.model.StoreType
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -159,6 +162,8 @@ class MercadoLivreClient(
                     tokenExpiresAtMs = now + ttlSeconds * 1000L
                     token
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }
@@ -238,6 +243,8 @@ class MercadoLivreClient(
                     null
                 },
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             StorePageResult(
                 store = StoreType.MERCADO_LIVRE,
@@ -253,6 +260,109 @@ class MercadoLivreClient(
                 page = page,
                 hasNextPage = false,
                 error = StoreError.Network("Falha ao consultar o Mercado Livre."),
+            )
+        }
+    }
+
+    /**
+     * Fetches live Mercado Livre Brasil deals for the Cupons tab, prioritizing real
+     * listing-level seller coupons ("Cupom X% OFF" / "Cupom R$ X OFF") extracted from
+     * live polycards, then filling with the highest real % OFF offers of the day.
+     */
+    suspend fun fetchOfficialCoupons(
+        keyword: String? = null,
+        page: Int = 1,
+    ): CouponPageResult = withContext(Dispatchers.IO) {
+        try {
+            val cleanKw = keyword?.trim()?.takeIf { it.isNotBlank() }
+            val collected = LinkedHashMap<String, ProductOffer>()
+
+            if (cleanKw != null) {
+                val storefront = searchViaLiveStorefront(
+                    query = cleanKw,
+                    sort = SortOption.RELEVANCE,
+                    priceRange = PriceRangeFilter(),
+                    page = page,
+                    client = fastPromoHttpClient,
+                    allowFallbackUa = true,
+                ).second
+                storefront.filter { it.priceBrl > 0.0 }.forEach { collected.putIfAbsent(it.id, it) }
+
+                if (collected.isEmpty()) {
+                    val fallback = search(
+                        query = cleanKw,
+                        sort = SortOption.RELEVANCE,
+                        priceRange = PriceRangeFilter(),
+                        page = page,
+                        pageSize = 30,
+                    )
+                    fallback.items.filter { it.priceBrl > 0.0 }.forEach { collected.putIfAbsent(it.id, it) }
+                }
+            } else {
+                val couponSeeds = listOf("eletronicos", "casa", "ferramentas", "audio")
+                val seedKw = couponSeeds[(page - 1).coerceAtLeast(0) % couponSeeds.size]
+                val highDiscountUrl = if (page <= 1) {
+                    "https://www.mercadolivre.com.br/ofertas?discount=20-100&skipWebview=true"
+                } else {
+                    "https://www.mercadolivre.com.br/ofertas?discount=20-100&page=$page&skipWebview=true"
+                }
+
+                coroutineScope {
+                    val mainOffersJob = async { fetchFromLiveOffersPage(page, fastClient = true) }
+                    val highDiscountJob = async { fetchOffersFromUrl(highDiscountUrl, fastClient = true) }
+                    val seedJob = async {
+                        searchViaLiveStorefront(
+                            query = seedKw,
+                            sort = SortOption.RELEVANCE,
+                            priceRange = PriceRangeFilter(),
+                            page = 1,
+                            client = fastPromoHttpClient,
+                            allowFallbackUa = false,
+                        ).second.take(16)
+                    }
+
+                    (mainOffersJob.await() + highDiscountJob.await() + seedJob.await())
+                        .filter { it.priceBrl > 0.0 }
+                        .forEach { collected.putIfAbsent(it.id, it) }
+                }
+            }
+
+            val rankedCoupons = collected.values
+                .mapNotNull { offer ->
+                    val coupon = offerToMercadoLivreCoupon(offer) ?: return@mapNotNull null
+                    val score = (if (coupon.hasListingCoupon) 2000 else 0) +
+                        (offer.discountPercent ?: 0) * 15 +
+                        (if (offer.freeShipping) 40 else 0)
+                    coupon to score
+                }
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .take(28)
+
+            CouponPageResult(
+                store = StoreType.MERCADO_LIVRE,
+                items = rankedCoupons,
+                page = page,
+                hasNextPage = rankedCoupons.size >= 10 && page < 5,
+                error = if (rankedCoupons.isEmpty() && page == 1) StoreError.Empty else null,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            CouponPageResult(
+                store = StoreType.MERCADO_LIVRE,
+                items = emptyList(),
+                page = page,
+                hasNextPage = false,
+                error = StoreError.Network("Erro de conexão com o Mercado Livre."),
+            )
+        } catch (_: Exception) {
+            CouponPageResult(
+                store = StoreType.MERCADO_LIVRE,
+                items = emptyList(),
+                page = page,
+                hasNextPage = false,
+                error = StoreError.Network("Falha ao consultar ofertas do Mercado Livre."),
             )
         }
     }
@@ -404,6 +514,8 @@ class MercadoLivreClient(
                     null
                 },
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             StorePageResult(
                 store = StoreType.MERCADO_LIVRE,
@@ -458,6 +570,8 @@ class MercadoLivreClient(
                 if (result.size >= 10) break
             }
             result.toList()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }
@@ -527,6 +641,8 @@ class MercadoLivreClient(
                 extractSingleProductPriceFromHtml(html)?.takeIf { it > 0.0 }?.let { return@withContext it }
             }
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -1092,12 +1208,19 @@ class MercadoLivreClient(
         page: Int,
         fastClient: Boolean = false,
     ): List<ProductOffer> {
-        val client = if (fastClient) fastPromoHttpClient else httpClient
         val url = if (page <= 1) {
             "https://www.mercadolivre.com.br/ofertas?skipWebview=true"
         } else {
             "https://www.mercadolivre.com.br/ofertas?page=$page&skipWebview=true"
         }
+        return fetchOffersFromUrl(url, fastClient = fastClient)
+    }
+
+    private fun fetchOffersFromUrl(
+        url: String,
+        fastClient: Boolean = false,
+    ): List<ProductOffer> {
+        val client = if (fastClient) fastPromoHttpClient else httpClient
         val primaryHtml = fetchHtml(url, uaMode = 0, client = client).body
         val primaryOffers = if (primaryHtml != null && !primaryHtml.contains("account-verification", ignoreCase = true)) {
             parseStorefrontHtml(primaryHtml)
@@ -1485,10 +1608,12 @@ class MercadoLivreClient(
         var originalPrice: Double? = null
         var freeShipping = false
         var sellerName: String? = null
+        var couponLabel: String? = null
 
         for (i in 0 until components.length()) {
             val comp = components.optJSONObject(i) ?: continue
-            when (comp.optString("type")) {
+            val compType = comp.optString("type")
+            when (compType) {
                 "title" -> {
                     title = comp.optJSONObject("title")?.optString("text")?.takeIf { it.isNotBlank() }
                 }
@@ -1505,6 +1630,20 @@ class MercadoLivreClient(
                 }
                 "seller" -> {
                     sellerName = comp.optJSONObject("seller")?.optString("text")?.takeIf { it.isNotBlank() }
+                }
+                "coupons", "coupon", "rebate", "label", "pill", "highlight", "badge", "promotions" -> {
+                    if (couponLabel == null) {
+                        val nested = comp.optJSONObject(compType)
+                        val candidate = nested?.optString("text")?.takeIf { it.isNotBlank() }
+                            ?: nested?.optJSONObject("label")?.optString("text")?.takeIf { it.isNotBlank() }
+                            ?: comp.optJSONObject("label")?.optString("text")?.takeIf { it.isNotBlank() }
+                            ?: comp.optString("text").takeIf { it.isNotBlank() }
+                        val explicitCouponType = compType == "coupons" || compType == "coupon"
+                        couponLabel = normalizeMercadoLivreCouponLabel(
+                            raw = candidate,
+                            fromExplicitCouponComponent = explicitCouponType,
+                        )
+                    }
                 }
             }
         }
@@ -1535,6 +1674,7 @@ class MercadoLivreClient(
             affiliateUrl = AffiliateLinkBuilder.buildAffiliateUrl(StoreType.MERCADO_LIVRE, fullUrl),
             sellerName = sellerName,
             freeShipping = freeShipping,
+            couponLabel = couponLabel,
         )
     }
 
@@ -1963,6 +2103,61 @@ class MercadoLivreClient(
             } else {
                 cleanBase
             }
+        }
+
+        internal fun normalizeMercadoLivreCouponLabel(
+            raw: String?,
+            fromExplicitCouponComponent: Boolean = false,
+        ): String? {
+            val cleaned = raw?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+            if (cleaned.isBlank() || cleaned.length > 44) return null
+            val lower = cleaned.lowercase(Locale.forLanguageTag("pt-BR"))
+            val mentionsCoupon = lower.contains("cupom") || lower.contains("cupon")
+            if (!mentionsCoupon) {
+                if (!fromExplicitCouponComponent) return null
+                val hasValue = lower.contains("%") || lower.contains("r$") || lower.contains("off")
+                if (!hasValue) return null
+                return "Cupom $cleaned"
+            }
+            return cleaned.replaceFirstChar { ch ->
+                if (ch.isLowerCase()) ch.titlecase(Locale.forLanguageTag("pt-BR")) else ch.toString()
+            }
+        }
+
+        internal fun offerToMercadoLivreCoupon(offer: ProductOffer): CouponOffer? {
+            if (offer.title.isBlank() || offer.priceBrl <= 0.0 || offer.affiliateUrl.isBlank()) {
+                return null
+            }
+            val listingCoupon = offer.couponLabel?.trim()?.takeIf { it.isNotBlank() }
+            val discountPct = offer.discountPercent?.takeIf { it in 1..95 }
+            val badge = when {
+                listingCoupon != null -> listingCoupon
+                discountPct != null -> "$discountPct% OFF"
+                else -> "Oferta ML"
+            }
+            val seller = offer.sellerName?.trim()?.takeIf { it.isNotBlank() }
+            val subtitle = listOfNotNull(
+                if (offer.freeShipping) "Frete grátis" else null,
+                seller,
+            ).joinToString(" • ").takeIf { it.isNotBlank() }
+
+            return CouponOffer(
+                id = "ml_deal_${offer.externalId}",
+                store = StoreType.MERCADO_LIVRE,
+                title = offer.title,
+                subtitle = subtitle,
+                code = null,
+                discountLabel = badge,
+                minSpendLabel = null,
+                expiresAtLabel = null,
+                expiresAtEpochMs = null,
+                imageUrl = offer.imageUrl,
+                affiliateUrl = offer.affiliateUrl,
+                productPriceBrl = offer.priceBrl,
+                originalPriceBrl = offer.originalPriceBrl?.takeIf { it > offer.priceBrl },
+                isDirectClaim = true,
+                hasListingCoupon = listingCoupon != null,
+            )
         }
     }
 }

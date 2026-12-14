@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.ScanShopApplication
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 class PriceCheckWorker(
@@ -24,6 +25,8 @@ class PriceCheckWorker(
                 PriceDropNotifier.notifyPriceDrops(applicationContext, summary.drops)
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.retry()
         }

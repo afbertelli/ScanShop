@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalOffer
@@ -70,6 +72,8 @@ import com.example.ui.components.LocalResponsiveMetrics
 import com.example.ui.components.ResponsiveMetrics
 import com.example.ui.components.scaledTypography
 import com.example.ui.screens.about.AboutScreen
+import com.example.ui.screens.coupons.CouponsScreen
+import com.example.ui.screens.coupons.CouponsViewModel
 import com.example.ui.screens.favorites.FavoritesScreen
 import com.example.ui.screens.favorites.FavoritesViewModel
 import com.example.ui.screens.promos.PromosScreen
@@ -81,6 +85,7 @@ import com.example.ui.theme.ScanShopTypography
 
 const val ROUTE_SEARCH = "search"
 const val ROUTE_PROMOS = "promos"
+const val ROUTE_COUPONS = "coupons"
 const val ROUTE_FAVORITES = "favorites"
 const val ROUTE_ABOUT = "about"
 const val ROUTE_TERMS = "terms"
@@ -106,6 +111,12 @@ private val topLevelDestinations = listOf(
         unselectedIcon = Icons.Outlined.LocalOffer,
     ),
     TopLevelDestination(
+        route = ROUTE_COUPONS,
+        labelRes = R.string.nav_coupons,
+        selectedIcon = Icons.Filled.ConfirmationNumber,
+        unselectedIcon = Icons.Outlined.ConfirmationNumber,
+    ),
+    TopLevelDestination(
         route = ROUTE_FAVORITES,
         labelRes = R.string.nav_favorites,
         selectedIcon = Icons.Filled.Favorite,
@@ -118,6 +129,7 @@ private val topLevelDestinations = listOf(
 fun ScanShopApp(
     container: AppContainer,
     openFavoritesOnLaunch: Boolean = false,
+    openFavoritesSignal: Int = 0,
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -131,12 +143,16 @@ fun ScanShopApp(
     val promosViewModel: PromosViewModel = viewModel(
         factory = PromosViewModel.factory(container.storeRepository),
     )
+    val couponsViewModel: CouponsViewModel = viewModel(
+        factory = CouponsViewModel.factory(container.storeRepository),
+    )
     val favoritesViewModel: FavoritesViewModel = viewModel(
         factory = FavoritesViewModel.factory(container.favoritesRepository),
     )
 
     val searchState by searchViewModel.uiState.collectAsStateWithLifecycle()
     val promosState by promosViewModel.uiState.collectAsStateWithLifecycle()
+    val couponsState by couponsViewModel.uiState.collectAsStateWithLifecycle()
     val favoritesList by favoritesViewModel.favorites.collectAsStateWithLifecycle()
     val favoriteCount by favoritesViewModel.favoriteCount.collectAsStateWithLifecycle()
     val favoriteIds by favoritesViewModel.favoriteIds.collectAsStateWithLifecycle()
@@ -150,8 +166,8 @@ fun ScanShopApp(
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_SEARCH
     val isTopLevel = currentRoute != ROUTE_ABOUT && currentRoute != ROUTE_TERMS
 
-    LaunchedEffect(openFavoritesOnLaunch, showTermsSplash) {
-        if (openFavoritesOnLaunch && !showTermsSplash) {
+    LaunchedEffect(openFavoritesOnLaunch, openFavoritesSignal, showTermsSplash) {
+        if ((openFavoritesOnLaunch || openFavoritesSignal > 0) && !showTermsSplash) {
             navController.navigate(ROUTE_FAVORITES) {
                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                 launchSingleTop = true
@@ -353,6 +369,24 @@ fun ScanShopApp(
                                 onRetryStore = promosViewModel::retryStore,
                                 onLoadMoreStore = promosViewModel::loadMore,
                                 onToggleFavorite = favoritesViewModel::toggleFavorite,
+                            )
+                        }
+
+                        composable(ROUTE_COUPONS) {
+                            LaunchedEffect(Unit) {
+                                couponsViewModel.ensureLoaded()
+                            }
+                            CouponsScreen(
+                                uiState = couponsState,
+                                onQueryChanged = couponsViewModel::onQueryChanged,
+                                onSubmitSearch = couponsViewModel::submitSearch,
+                                onClearSearch = couponsViewModel::clearSearch,
+                                onSelectStoreFilter = couponsViewModel::selectStoreFilter,
+                                onToggleCodeOnly = couponsViewModel::toggleCodeOnly,
+                                onClearFilters = couponsViewModel::clearFilters,
+                                onRefreshAll = { couponsViewModel.refreshAll(forceRefresh = true) },
+                                onRetryStore = couponsViewModel::retryStore,
+                                onMarkCopied = couponsViewModel::markCopied,
                             )
                         }
 

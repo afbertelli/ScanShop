@@ -120,7 +120,7 @@ class PromosViewModel(
                 val updated = state.storeFeeds.toMutableMap()
                 val existing = updated[store] ?: StoreFeedState(store)
                 val merged = if (isReset) {
-                    result.items
+                    result.items.distinctBy { it.id }
                 } else {
                     (existing.items + result.items).distinctBy { it.id }
                 }

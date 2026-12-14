@@ -547,7 +547,7 @@ object IntentParser {
                 "airpods", "earbuds", "caixa de som", "boombox", "flip", "charge",
                 "microfone", "jbl", "echo dot", "alexa",
             ),
-            minMainItemPriceBrl = 35.0,
+            minMainItemPriceBrl = 25.0,
             hardConflictingKeywords = setOf("almofada reposicao", "espuma reposicao", "estojo vazio"),
             leadingConflictingKeywords = setOf("cabo p2", "adaptador bluetooth", "capa silicone", "case"),
         ),
@@ -643,22 +643,30 @@ object IntentParser {
         "antena para",
         "pulseira para",
         "forma para",
-        "para smart tv",
-        "para tv",
-        "p tv",
-        "para iphone",
-        "p iphone",
-        "para galaxy",
-        "para samsung",
-        "para xiaomi",
-        "para redmi",
-        "para ps5",
-        "para nintendo",
-        "para airpods",
-        "para jbl",
-        "para air fryer",
-        "para smartwatch",
-        "compativel com",
+    )
+
+    // Target-specific "para <device>" phrases ONLY apply when the user actually searched for that device/category
+    // (so "Microfone de Lapela para iPhone Android" is NOT mistakenly blocked as a phone accessory).
+    private val categoryScopedTargetPhrases: List<Pair<String, (SearchIntent) -> Boolean>> = listOf(
+        "para smart tv" to { it.detectedCategory == "TVs" },
+        "para tv" to { it.detectedCategory == "TVs" },
+        "p tv" to { it.detectedCategory == "TVs" },
+        "para iphone" to { it.detectedCategory == "Smartphones" || it.normalizedQuery.contains("iphone") },
+        "p iphone" to { it.detectedCategory == "Smartphones" || it.normalizedQuery.contains("iphone") },
+        "para galaxy" to { it.detectedCategory == "Smartphones" || it.normalizedQuery.contains("galaxy") },
+        "para samsung" to { it.detectedCategory == "Smartphones" || it.normalizedQuery.contains("samsung") },
+        "para xiaomi" to { it.detectedCategory == "Smartphones" || it.normalizedQuery.contains("xiaomi") },
+        "para redmi" to { it.detectedCategory == "Smartphones" || it.normalizedQuery.contains("redmi") },
+        "para ps5" to { it.detectedCategory == "Games" || it.normalizedQuery.contains("ps5") },
+        "para nintendo" to { it.detectedCategory == "Games" || it.normalizedQuery.contains("nintendo") },
+        "para airpods" to { it.normalizedQuery.contains("airpods") },
+        "para jbl" to { it.normalizedQuery.contains("jbl") },
+        "para air fryer" to { it.normalizedQuery.contains("air fryer") || it.normalizedQuery.contains("fritadeira") },
+        "para smartwatch" to { it.detectedCategory == "Relógios e Wearables" },
+    )
+
+    private val earbudSubjectTerms = setOf(
+        "fone", "fones", "headset", "headphone", "earbuds", "earphone", "tws", "auricular",
     )
 
     private val softAccessoryLeadingWords = setOf(
@@ -883,9 +891,17 @@ object IntentParser {
         if (intent.userWantsAccessory) return null
         val rule = categoryRules.firstOrNull { it.label == intent.detectedCategory } ?: return null
         if (!rule.applyFinishedDeviceAccessoryFilter) return null
-        val prefix = rule.recoveryPrefix
-        if (intent.normalizedQuery.contains(prefix)) return null
-        return "$prefix ${intent.searchQuery}"
+        // Only prepend a category noun for single-product categories (e.g., bare "Galaxy S24" -> "smartphone Galaxy S24",
+        // "PS5" -> "console PS5"). Never prepend unrelated nouns across multi-product categories
+        // (e.g., never turn "microfone" into "fone bluetooth microfone" or "mesa" into "cadeira mesa").
+        val safePrefix = when (intent.detectedCategory) {
+            "Smartphones" -> if (intent.normalizedQuery.contains("smartphone") || intent.normalizedQuery.contains("celular")) null else "smartphone"
+            "TVs" -> if (intent.normalizedQuery.contains("smart tv") || intent.normalizedQuery.contains("televisao") || intent.normalizedQuery.contains("televisor")) null else "smart tv"
+            "Games" -> if (intent.normalizedQuery.contains("console") || intent.normalizedQuery.contains("video game")) null else "console"
+            else -> null
+        } ?: return null
+        if (intent.normalizedQuery.contains(safePrefix)) return null
+        return "$safePrefix ${intent.searchQuery}"
     }
 
     fun parse(rawQuery: String): SearchIntent {
@@ -938,6 +954,10 @@ object IntentParser {
                 normalized.contains("ps5") || normalized.contains("playstation 5") -> 1800.0
                 normalized.contains("galaxy s2") -> 1100.0
                 normalized.contains("boombox") -> 450.0
+                normalized.contains("echo dot") || normalized.contains("alexa") -> 140.0
+                normalized.contains("airpods") -> 120.0
+                normalized.contains("microfone") -> 14.0
+                normalized.contains("fone") || normalized.contains("earbuds") || normalized.contains("headset") || normalized.contains("headphone") -> 18.0
                 normalized.contains("smart tv") || normalized.contains("televisao") || normalized.contains("televisor") -> 420.0
                 normalized.contains("projetor") || normalized.contains("soundbar") -> 140.0
                 normalized.contains("geladeira") || normalized.contains("lavadora") || normalized.contains("lava e seca") -> 750.0
@@ -1114,26 +1134,53 @@ object IntentParser {
                 return null
             }
 
-            // 2. Device spare-part & case phrases
+            // 2. Device spare-part & case phrases (plus intent-scoped "para <device>" & "compativel com")
             val hasHardPhrase = deviceAccessoryPhrases.any { kw ->
                 if (intent.normalizedQuery.contains(kw)) false
                 else containsTerm(normTitle, titleTokens, kw)
             }
-            if (hasHardPhrase) {
+            val hasScopedTargetPhrase = categoryScopedTargetPhrases.any { (phrase, appliesToIntent) ->
+                appliesToIntent(intent) &&
+                    !intent.normalizedQuery.contains(phrase) &&
+                    containsTerm(normTitle, titleTokens, phrase)
+            }
+            val hasCompatibleWith = normTitle.contains("compativel com")
+            if (hasHardPhrase || hasScopedTargetPhrase || hasCompatibleWith) {
                 val startsWithHard = titleWordList.take(3).any {
                     it in softAccessoryLeadingWords || it == "capinha" || it == "pelicula" || it == "kit"
                 }
-                val hasAlwaysAccessoryPhrase = normTitle.contains("para tv") ||
-                    normTitle.contains("para smart tv") ||
-                    normTitle.contains("para smartwatch") ||
-                    normTitle.contains("para air fryer") ||
-                    normTitle.contains("compativel com") ||
+                val titleStartsWithSearchedProduct = queryStemTokens.any { qt ->
+                    qt.length >= 4 && titleWordList.take(3).any { w ->
+                        w == qt || stemPortugueseWord(w) == qt
+                    }
+                }
+                val compatibleTargetsSearchedProduct = hasCompatibleWith && (
+                    queryStemTokens.any { qt ->
+                        qt.length >= 3 && normTitle.contains("compativel com $qt")
+                    } ||
+                        intent.detectedBrand?.let { normTitle.contains("compativel com ${normalize(it)}") } == true
+                    )
+                val hasAlwaysAccessoryPhrase = hasScopedTargetPhrase ||
+                    compatibleTargetsSearchedProduct ||
                     normTitle.contains("placa mae") ||
                     normTitle.contains("display frontal") ||
                     normTitle.contains("peca reposicao") ||
                     normTitle.contains("peca de reposicao") ||
                     normTitle.contains("caixa vazia")
-                if (!isFullPricedMainItem || startsWithHard || hasAlwaysAccessoryPhrase) {
+                if (hasAlwaysAccessoryPhrase || startsWithHard || (!isFullPricedMainItem && !titleStartsWithSearchedProduct)) {
+                    return null
+                }
+            }
+
+            // 2b. Microphone searches must not surface Bluetooth earbuds/headphones that only mention "com microfone"
+            val userSearchedMicOnly = intent.normalizedQuery.contains("microfone") &&
+                earbudSubjectTerms.none { it in queryTokens || it in queryStemTokens }
+            if (userSearchedMicOnly) {
+                val leadingHasEarbud = titleWordList.take(6).any { it in earbudSubjectTerms }
+                val leadingStartsWithMic = titleWordList.take(3).any {
+                    it.startsWith("microfone") || it.startsWith("microphone")
+                }
+                if (leadingHasEarbud && !leadingStartsWithMic) {
                     return null
                 }
             }

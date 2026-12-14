@@ -98,6 +98,7 @@ data class ProductOffer(
     val matchLevel: MatchLevel = MatchLevel.GOOD,
     val categoryHint: String? = null,
     val priceUnavailable: Boolean = false,
+    val couponLabel: String? = null,
 ) {
     val discountPercent: Int?
         get() {

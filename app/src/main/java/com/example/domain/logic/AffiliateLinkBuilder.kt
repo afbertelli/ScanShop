@@ -184,6 +184,8 @@ object AffiliateLinkBuilder {
                 true
             } catch (_: ActivityNotFoundException) {
                 openInBrowser(context, uri)
+            } catch (_: SecurityException) {
+                openInBrowser(context, uri)
             }
         }
         return openInBrowser(context, uri)
@@ -197,6 +199,8 @@ object AffiliateLinkBuilder {
             context.startActivity(browserIntent)
             true
         } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
             false
         }
     }
@@ -226,6 +230,51 @@ object AffiliateLinkBuilder {
         val chooser = Intent.createChooser(sendIntent, "Compartilhar oferta via").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        try {
+            context.startActivity(chooser)
+        } catch (_: ActivityNotFoundException) {
+            // No share target available on device
+        } catch (_: SecurityException) {
+            // Restricted profile or permission denial
+        }
+    }
+
+    fun shareCoupon(
+        context: Context,
+        title: String,
+        code: String?,
+        discountLabel: String?,
+        store: StoreType,
+        affiliateUrl: String,
+    ) {
+        val safeUrl = if (isSafeStoreUrl(affiliateUrl)) affiliateUrl else fallbackStoreHome(store)
+        val shareText = buildString {
+            append(title)
+            if (!discountLabel.isNullOrBlank()) {
+                append(" (")
+                append(discountLabel)
+                append(")")
+            }
+            append("\n")
+            if (!code.isNullOrBlank()) {
+                append("Cupom ${store.displayName}: $code\n")
+            }
+            append("Acesse via ScanShop: $safeUrl")
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Compartilhar cupom via").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(chooser)
+        } catch (_: ActivityNotFoundException) {
+            // No share target available on device
+        } catch (_: SecurityException) {
+            // Restricted profile or permission denial
+        }
     }
 }

@@ -51,11 +51,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,8 +101,19 @@ fun FavoritesScreen(
     val metrics = LocalResponsiveMetrics.current
     var editingTargetFor by remember { mutableStateOf<FavoriteOffer?>(null) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     var notificationsGranted by remember {
         mutableStateOf(PriceDropNotifier.hasNotificationPermission(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsGranted = PriceDropNotifier.hasNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -579,12 +595,12 @@ private fun TargetPriceDialog(
     onSave: (Double) -> Unit,
     onRemoveAlert: () -> Unit,
 ) {
-    var inputText by remember {
+    var inputText by remember(favorite.id) {
         mutableStateOf(
-            favorite.targetPriceBrl?.let { "%.2f".format(it).replace(".", ",") }.orEmpty(),
+            favorite.targetPriceBrl?.let { String.format(Locale.US, "%.2f", it).replace(".", ",") }.orEmpty(),
         )
     }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember(favorite.id) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

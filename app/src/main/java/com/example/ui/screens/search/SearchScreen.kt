@@ -2,6 +2,7 @@ package com.example.ui.screens.search
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
@@ -175,7 +176,13 @@ fun SearchScreen(
             putExtra(RecognizerIntent.EXTRA_PROMPT, voicePromptText)
         }
         if (intent.resolveActivity(context.packageManager) != null) {
-            speechLauncher.launch(intent)
+            try {
+                speechLauncher.launch(intent)
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, voiceUnavailableText, Toast.LENGTH_SHORT).show()
+            } catch (_: SecurityException) {
+                Toast.makeText(context, voiceUnavailableText, Toast.LENGTH_SHORT).show()
+            }
         } else {
             Toast.makeText(context, voiceUnavailableText, Toast.LENGTH_SHORT).show()
         }

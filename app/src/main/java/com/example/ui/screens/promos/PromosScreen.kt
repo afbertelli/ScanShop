@@ -190,6 +190,8 @@ fun PromosScreen(
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = Color.White.copy(alpha = 0.22f),
                                 contentColor = Color.White,
+                                disabledContainerColor = Color.White.copy(alpha = 0.14f),
+                                disabledContentColor = Color.White.copy(alpha = 0.8f),
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier

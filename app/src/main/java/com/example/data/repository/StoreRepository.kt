@@ -4,6 +4,7 @@ import com.example.data.remote.AliExpressAffiliateClient
 import com.example.data.remote.MercadoLivreClient
 import com.example.data.remote.ShopeeAffiliateClient
 import com.example.domain.logic.IntentParser
+import com.example.domain.model.CouponPageResult
 import com.example.domain.model.PriceRangeFilter
 import com.example.domain.model.ProductOffer
 import com.example.domain.model.PromoCategory
@@ -92,7 +93,7 @@ class StoreRepository(
                             query = recoveryQuery,
                             priceRange = priceRange,
                             page = 1,
-                            pageSize = 15,
+                            pageSize = 20,
                         )
                         val recovered = filterAndScore(highValue.items, intent, priceRange, smartFilterEnabled = true)
                         if (recovered.isNotEmpty()) {
@@ -101,7 +102,7 @@ class StoreRepository(
                                 rawResult = highValue
                                 activeQuery = recoveryQuery
                             }
-                            if (scored.size >= 5) break
+                            if (scored.size >= 6) break
                         }
                     }
                 }
@@ -189,10 +190,13 @@ class StoreRepository(
         var effectivePage = page
         var hasNextPage = rawResult.hasNextPage
 
-        // When page 1 returns a small batch after filtering, automatically top up with page 2
-        // (keep Shopee threshold conservative to avoid unnecessary burst calls that trigger [10000]).
-        val topUpCeiling = if (store == StoreType.SHOPEE) 5 else 15
-        if (page == 1 && scored.size in 1..topUpCeiling && hasNextPage) {
+        // When page 1 returns too few items (or 0 after smart filtering on Shopee), automatically top up with page 2.
+        val topUpCeiling = if (store == StoreType.SHOPEE) 6 else 15
+        val shouldTopUpPage2 = page == 1 && hasNextPage && (
+            scored.size in 1..topUpCeiling ||
+                (store == StoreType.SHOPEE && scored.isEmpty() && rawResult.items.isNotEmpty())
+            )
+        if (shouldTopUpPage2) {
             val page2Raw = fetchRawStoreSearch(
                 store = store,
                 query = activeQuery,
@@ -241,6 +245,11 @@ class StoreRepository(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedResult<StorePageResult>>?): Boolean =
             size > 24
     }
+    private val couponsCache = object : LinkedHashMap<String, CachedResult<CouponPageResult>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedResult<CouponPageResult>>?): Boolean =
+            size > 16
+    }
+    @Volatile
     private var cachedTrends: CachedResult<List<String>>? = null
 
     private suspend fun fetchRawStoreSearch(
@@ -343,11 +352,37 @@ class StoreRepository(
         }
         val fresh = when (store) {
             StoreType.MERCADO_LIVRE -> mercadoLivreClient.fetchWeeklyPromotions(category, page)
-            StoreType.SHOPEE -> shopeeClient.fetchWeeklyPromotions(category, page)
+            StoreType.SHOPEE -> shopeeClient.fetchWeeklyPromotions(category, page, forceRefresh = forceRefresh)
             StoreType.ALIEXPRESS -> aliExpressClient.fetchWeeklyPromotions(category, page)
         }
         if (fresh.error == null && fresh.items.isNotEmpty()) {
             putCached(promosCache, key, fresh)
+        }
+        return fresh
+    }
+
+    suspend fun fetchCoupons(
+        store: StoreType,
+        keyword: String? = null,
+        page: Int = 1,
+        forceRefresh: Boolean = false,
+    ): CouponPageResult {
+        val normKw = keyword?.trim()?.lowercase().orEmpty()
+        val key = "${store.id}|$normKw|$page"
+        if (!forceRefresh) {
+            getCached(couponsCache, key, COUPONS_CACHE_TTL_MS)?.let { return it }
+        }
+        val fresh = when (store) {
+            StoreType.MERCADO_LIVRE -> mercadoLivreClient.fetchOfficialCoupons(keyword = keyword, page = page)
+            StoreType.SHOPEE -> shopeeClient.fetchOfficialCoupons(
+                keyword = keyword,
+                page = page,
+                forceRefresh = forceRefresh,
+            )
+            StoreType.ALIEXPRESS -> aliExpressClient.fetchOfficialCoupons(keyword = keyword, page = page)
+        }
+        if (fresh.error == null && fresh.items.isNotEmpty()) {
+            putCached(couponsCache, key, fresh)
         }
         return fresh
     }
@@ -400,6 +435,7 @@ class StoreRepository(
     companion object {
         private const val SEARCH_CACHE_TTL_MS = 120_000L
         private const val PROMOS_CACHE_TTL_MS = 300_000L
+        private const val COUPONS_CACHE_TTL_MS = 180_000L
         private const val TRENDS_CACHE_TTL_MS = 300_000L
 
         internal fun rankOffers(items: List<ProductOffer>, sort: SortOption): List<ProductOffer> = when (sort) {

@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Gavel
@@ -46,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,6 +72,10 @@ fun AboutScreen(
 ) {
     val storeColors = LocalStoreColors.current
     val metrics = LocalResponsiveMetrics.current
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val privacyPolicyUrl = stringResource(R.string.privacy_policy_url)
+    val privacyPolicyError = stringResource(R.string.open_privacy_policy_error)
 
     Scaffold(
         topBar = {
@@ -186,6 +194,39 @@ fun AboutScreen(
                         text = stringResource(R.string.about_view_terms_button),
                         style = MaterialTheme.typography.labelLarge,
                         minFontSize = 11.sp,
+                    )
+                }
+
+                // Direct link to hosted Privacy Policy (required by Google Play)
+                OutlinedButton(
+                    onClick = {
+                        runCatching { uriHandler.openUri(privacyPolicyUrl) }
+                            .onFailure {
+                                Toast.makeText(context, privacyPolicyError, Toast.LENGTH_SHORT).show()
+                            }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("about_privacy_policy_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PrivacyTip,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    AutoResizeSingleLineText(
+                        text = stringResource(R.string.about_privacy_policy_button),
+                        style = MaterialTheme.typography.labelLarge,
+                        minFontSize = 11.sp,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
                     )
                 }
 

@@ -2,17 +2,26 @@ package com.example
 
 import com.example.data.remote.AliExpressAffiliateClient
 import com.example.data.remote.MercadoLivreClient
+import com.example.data.remote.ShopeeAffiliateClient
+import com.example.data.remote.ShopeeCampaignNode
+import com.example.data.remote.ShopeeShopOfferNode
 import com.example.data.remote.SignatureUtils
 import com.example.data.repository.StoreRepository
 import com.example.domain.logic.AutocompleteSource
 import com.example.domain.logic.CurrencyFormatter
 import com.example.domain.logic.IntentParser
 import com.example.domain.logic.SearchAutocompleteEngine
+import com.example.domain.model.CouponOffer
+import com.example.domain.model.CouponStoreFeedState
+import com.example.domain.model.CouponStoreFilter
 import com.example.domain.model.MatchLevel
 import com.example.domain.model.ProductOffer
 import com.example.domain.model.SortOption
+import com.example.domain.model.StoreError
 import com.example.domain.model.StoreFeedState
 import com.example.domain.model.StoreType
+import com.example.ui.screens.coupons.COUPON_SUPPORTED_STORES
+import com.example.ui.screens.coupons.CouponsUiState
 import com.example.ui.screens.search.SearchUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -593,5 +602,234 @@ class ExampleUnitTest {
         assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Parafusadeira Elétrica Sem Fio 21V Brushless Maleta"))
         assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("Projetor Portátil 4K HY300 Android 11 WiFi Bluetooth"))
         assertFalse(AliExpressAffiliateClient.isPromoCaseOrTrivialAccessory("SSD NVMe M.2 1TB PCIe 4.0 Leitura 7000MB/s"))
+    }
+
+    @Test
+    fun `microphone search keeps real shopee lapel mics with compatible-with titles and blocks earbuds with mic`() {
+        val micIntent = IntentParser.parse("Microfone")
+        assertEquals("Áudio", micIntent.detectedCategory)
+        // Must NOT prepend "fone bluetooth" onto "Microfone"
+        assertNull(IntentParser.buildCategoryRecoveryQuery(micIntent))
+
+        val shopeeLapelMic = ProductOffer(
+            id = "sh_mic_1",
+            externalId = "101",
+            store = StoreType.SHOPEE,
+            title = "Microfone de Lapela Sem Fio Duplo Compatível com iPhone e Android Tipo C",
+            priceBrl = 24.90,
+            imageUrl = "https://example.com/mic1.jpg",
+            rawUrl = "https://shopee.com.br/item/101",
+            affiliateUrl = "https://shopee.com.br/item/101",
+        )
+        val shopeeCheapMicForIphone = shopeeLapelMic.copy(
+            id = "sh_mic_2",
+            title = "Microfone Lapela Sem Fio K9 para iPhone Celular Gravação Vídeo",
+            priceBrl = 19.90,
+        )
+        val shopeeFoamAccessory = shopeeLapelMic.copy(
+            id = "sh_mic_acc",
+            title = "Espuma Protetora para Microfone de Lapela Kit 5",
+            priceBrl = 12.00,
+        )
+        val aliEarbudsWithMic = shopeeLapelMic.copy(
+            id = "ali_earbud",
+            store = StoreType.ALIEXPRESS,
+            title = "Lenovo LP40 Pro Fones de ouvido sem fio Bluetooth 5.3 com Microfone",
+            priceBrl = 37.69,
+        )
+
+        assertNotNull(IntentParser.evaluateAndScore(shopeeLapelMic, micIntent, smartFilterEnabled = true))
+        assertNotNull(IntentParser.evaluateAndScore(shopeeCheapMicForIphone, micIntent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(shopeeFoamAccessory, micIntent, smartFilterEnabled = true))
+        assertNull(IntentParser.evaluateAndScore(aliEarbudsWithMic, micIntent, smartFilterEnabled = true))
+    }
+
+    @Test
+    fun `coupons ui state interleaves all three stores prioritizes ml listing coupons filters code only and parses badges`() {
+        assertEquals(
+            listOf(StoreType.MERCADO_LIVRE, StoreType.SHOPEE, StoreType.ALIEXPRESS),
+            COUPON_SUPPORTED_STORES,
+        )
+
+        val aliCodeCoupon = CouponOffer(
+            id = "ali_c1",
+            store = StoreType.ALIEXPRESS,
+            title = "Fone Bluetooth Lenovo GM2 Pro",
+            code = "BRSAVE15",
+            discountLabel = "R$ 15 OFF",
+            minSpendLabel = "R$ 120",
+            affiliateUrl = "https://s.click.aliexpress.com/e/demo1",
+            isDirectClaim = false,
+        )
+        val aliSecondCoupon = CouponOffer(
+            id = "ali_c2",
+            store = StoreType.ALIEXPRESS,
+            title = "Mouse Gamer Attack Shark",
+            code = "MOUSE10",
+            discountLabel = "R$ 10 OFF",
+            affiliateUrl = "https://s.click.aliexpress.com/e/demo2",
+            isDirectClaim = false,
+        )
+        val shopeeDeal = CouponOffer(
+            id = "sh_c1",
+            store = StoreType.SHOPEE,
+            title = "Caixa de Som Bluetooth",
+            code = null,
+            discountLabel = "40% OFF",
+            productPriceBrl = 89.90,
+            originalPriceBrl = 149.90,
+            affiliateUrl = "https://s.shopee.com.br/demo1",
+            isDirectClaim = true,
+        )
+        val mlListingCoupon = CouponOffer(
+            id = "ml_c1",
+            store = StoreType.MERCADO_LIVRE,
+            title = "Air Fryer Mondial 5L",
+            code = null,
+            discountLabel = "Cupom 10% OFF",
+            productPriceBrl = 329.0,
+            originalPriceBrl = 449.0,
+            affiliateUrl = "https://www.mercadolivre.com.br/p/MLB123?matt_word=ScanShop",
+            isDirectClaim = true,
+            hasListingCoupon = true,
+        )
+        val mlDiscountDeal = CouponOffer(
+            id = "ml_c2",
+            store = StoreType.MERCADO_LIVRE,
+            title = "Smart TV 43 Full HD",
+            code = null,
+            discountLabel = "25% OFF",
+            productPriceBrl = 1399.0,
+            originalPriceBrl = 1899.0,
+            affiliateUrl = "https://www.mercadolivre.com.br/p/MLB456?matt_word=ScanShop",
+            isDirectClaim = true,
+            hasListingCoupon = false,
+        )
+
+        val baseState = CouponsUiState(
+            storeFeeds = mapOf(
+                StoreType.ALIEXPRESS to CouponStoreFeedState(StoreType.ALIEXPRESS, items = listOf(aliCodeCoupon, aliSecondCoupon)),
+                StoreType.SHOPEE to CouponStoreFeedState(StoreType.SHOPEE, items = listOf(shopeeDeal)),
+                StoreType.MERCADO_LIVRE to CouponStoreFeedState(StoreType.MERCADO_LIVRE, items = listOf(mlDiscountDeal, mlListingCoupon)),
+            ),
+        )
+
+        // Interleaves AliExpress, Mercado Livre (listing coupon prioritized first!), and Shopee
+        val allVisible = baseState.visibleCoupons
+        assertEquals(listOf("ali_c1", "ml_c1", "sh_c1", "ali_c2", "ml_c2"), allVisible.map { it.id })
+
+        // "Só com código" keeps only coupons with a real copyable code (AliExpress)
+        val codeOnlyVisible = baseState.copy(codeOnly = true).visibleCoupons
+        assertEquals(listOf("ali_c1", "ali_c2"), codeOnlyVisible.map { it.id })
+        assertTrue(codeOnlyVisible.all { it.hasCopyableCode })
+
+        // Store filters: Mercado Livre, Shopee, AliExpress
+        val mlOnly = baseState.copy(selectedStoreFilter = CouponStoreFilter.MERCADO_LIVRE).visibleCoupons
+        assertEquals(listOf("ml_c1", "ml_c2"), mlOnly.map { it.id })
+
+        val shopeeOnly = baseState.copy(selectedStoreFilter = CouponStoreFilter.SHOPEE).visibleCoupons
+        assertEquals(listOf("sh_c1"), shopeeOnly.map { it.id })
+
+        val aliOnly = baseState.copy(selectedStoreFilter = CouponStoreFilter.ALIEXPRESS).visibleCoupons
+        assertEquals(listOf("ali_c1", "ali_c2"), aliOnly.map { it.id })
+
+        // Instant accent-insensitive local search matches code, title, or discount label
+        val byCode = baseState.copy(searchQuery = "brsave15").visibleCoupons
+        assertEquals(listOf("ali_c1"), byCode.map { it.id })
+
+        val byMlTitle = baseState.copy(searchQuery = "air fryer").visibleCoupons
+        assertEquals(listOf("ml_c1"), byMlTitle.map { it.id })
+
+        // Expired or blank Shopee campaigns are rejected before emitting
+        val nowMs = 1_750_000_000_000L
+        val expiredNode = ShopeeCampaignNode(
+            offerName = "Campanha Expirada",
+            offerLink = "https://s.shopee.com.br/expired",
+            periodEndTime = (nowMs / 1000L) - 3600L,
+        )
+        assertNull(ShopeeAffiliateClient.parseShopeeCampaignToCoupon(expiredNode, nowMs = nowMs))
+        assertNull(
+            ShopeeAffiliateClient.parseShopeeCampaignToCoupon(
+                ShopeeCampaignNode(offerName = "  ", offerLink = "https://s.shopee.com.br/blank"),
+                nowMs = nowMs,
+            ),
+        )
+        assertNull(
+            ShopeeAffiliateClient.parseShopeeShopOfferToCoupon(
+                ShopeeShopOfferNode(
+                    shopName = "Loja Expirada",
+                    offerLink = "https://s.shopee.com.br/shop",
+                    periodEndTime = (nowMs / 1000L) - 600L,
+                ),
+                nowMs = nowMs,
+            ),
+        )
+
+        // AliExpress descriptive promo_code_info value parsing extracts discount amount accurately
+        assertEquals("US$ 3", AliExpressAffiliateClient.formatAliExpressMoneyLabel("On order over USD 20, get USD 3 off"))
+        assertEquals("R$ 15", AliExpressAffiliateClient.formatAliExpressMoneyLabel("BRL 15"))
+        assertEquals("R$ 25,50", AliExpressAffiliateClient.formatAliExpressMoneyLabel("R$ 25,50"))
+
+        // Shopee product-to-coupon mapping preserves photo, price, crossed-out original price, % OFF, and affiliate URL
+        val shopeeProduct = ProductOffer(
+            id = "shopee_999",
+            externalId = "999",
+            store = StoreType.SHOPEE,
+            title = "Fone Bluetooth TWS Cancelamento Ruído",
+            priceBrl = 79.90,
+            originalPriceBrl = 159.80,
+            imageUrl = "https://cf.shopee.com.br/file/demo.jpg",
+            rawUrl = "https://shopee.com.br/item/999",
+            affiliateUrl = "https://s.shopee.com.br/aff999",
+            sellerName = "Loja Oficial Audio",
+            rating = 4.9,
+        )
+        val mappedShopee = ShopeeAffiliateClient.offerToShopeeCoupon(shopeeProduct)
+        assertNotNull(mappedShopee)
+        assertEquals("50% OFF", mappedShopee?.discountLabel)
+        assertEquals(79.90, mappedShopee?.productPriceBrl ?: 0.0, 0.01)
+        assertEquals(159.80, mappedShopee?.originalPriceBrl ?: 0.0, 0.01)
+        assertEquals("https://s.shopee.com.br/aff999", mappedShopee?.affiliateUrl)
+        assertFalse(mappedShopee?.hasCopyableCode ?: true)
+
+        // Mercado Livre listing coupon normalization & mapping
+        assertEquals("Cupom 10% OFF", MercadoLivreClient.normalizeMercadoLivreCouponLabel("cupom 10% OFF"))
+        assertEquals("Cupom R$ 25 OFF", MercadoLivreClient.normalizeMercadoLivreCouponLabel("R$ 25 OFF", fromExplicitCouponComponent = true))
+        assertNull(MercadoLivreClient.normalizeMercadoLivreCouponLabel("Mais vendido"))
+
+        val mlOfferWithCoupon = ProductOffer(
+            id = "mercado_livre_MLB777",
+            externalId = "MLB777",
+            store = StoreType.MERCADO_LIVRE,
+            title = "Cafeteira Expresso Oster",
+            priceBrl = 699.0,
+            originalPriceBrl = 999.0,
+            imageUrl = "https://http2.mlstatic.com/D_NQ_NP_777-O.webp",
+            rawUrl = "https://www.mercadolivre.com.br/p/MLB777",
+            affiliateUrl = "https://www.mercadolivre.com.br/p/MLB777?matt_word=ScanShop",
+            freeShipping = true,
+            couponLabel = "Cupom R$ 40 OFF",
+        )
+        val mappedMlCoupon = MercadoLivreClient.offerToMercadoLivreCoupon(mlOfferWithCoupon)
+        assertNotNull(mappedMlCoupon)
+        assertTrue(mappedMlCoupon?.hasListingCoupon == true)
+        assertEquals("Cupom R$ 40 OFF", mappedMlCoupon?.discountLabel)
+        assertEquals("Frete grátis", mappedMlCoupon?.subtitle)
+        assertEquals("https://www.mercadolivre.com.br/p/MLB777?matt_word=ScanShop", mappedMlCoupon?.affiliateUrl)
+
+        val mappedMlDiscountOnly = MercadoLivreClient.offerToMercadoLivreCoupon(mlOfferWithCoupon.copy(couponLabel = null))
+        assertNotNull(mappedMlDiscountOnly)
+        assertFalse(mappedMlDiscountOnly?.hasListingCoupon == true)
+        assertEquals("30% OFF", mappedMlDiscountOnly?.discountLabel)
+
+        // CouponsUiState.storeErrors ignores StoreError.Empty / FilteredOut and surfaces only real failures
+        val mixedErrorState = CouponsUiState(
+            storeFeeds = mapOf(
+                StoreType.ALIEXPRESS to CouponStoreFeedState(StoreType.ALIEXPRESS, error = StoreError.Empty),
+                StoreType.SHOPEE to CouponStoreFeedState(StoreType.SHOPEE, error = StoreError.Network("Timeout")),
+                StoreType.MERCADO_LIVRE to CouponStoreFeedState(StoreType.MERCADO_LIVRE, items = listOf(mlListingCoupon)),
+            ),
+        )
+        assertEquals(listOf(StoreType.SHOPEE), mixedErrorState.storeErrors.map { it.store })
     }
 }
